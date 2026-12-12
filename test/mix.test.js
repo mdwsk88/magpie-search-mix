@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { makeLog } from "../src/log.js"
-import { askSource, countOf, interleave, keysInTurn, mixSearch, pageKey, resetState, restFor } from "../src/mix.js"
+import { Refused, askSource, countOf, interleave, keysInTurn, mixSearch, pageKey, resetState, restFor } from "../src/mix.js"
 
 const S = (vendor, keys = [], url = "") => ({ vendor, name: vendor, keys, url, label: vendor })
 const D = S("deepseek", ["sk-deepseek-secret-1234"])
@@ -16,7 +16,7 @@ const tavilyReply = (urls) => JSON.stringify({ results: urls.map((u, i) => ({ ti
 const urls = (prefix, n) => Array.from({ length: n }, (_, i) => `https://${prefix}.example/${i + 1}`)
 const ok = (body) => new Response(body, { status: 200 })
 
-const vendorOf = (url) => (url.includes("deepseek") ? "deepseek" : url.includes("tavily") ? "tavily" : "you")
+const vendorOf = (url) => ["deepseek", "tavily", "anysearch", "serper"].find((v) => url.includes(v)) ?? "you"
 function fakeFetch(plan) {
   const calls = []
   const f = async (url, init) => {
@@ -62,6 +62,61 @@ describe("keys", () => {
     const two = S("tavily", ["k1", "k2"])
     expect(keysInTurn(two)).toEqual(["k1", "k2"])
     expect(keysInTurn(two)).toEqual(["k2", "k1"])
+  })
+})
+
+// a source that takes its own request: anysearch's reply is the one read
+const AS = S("anysearch", ["as-one-1111", "as-two-2222"])
+const asReply = (urls) => JSON.stringify({ code: 0, data: { results: urls.map((u, i) => ({ title: `A${i + 1}`, url: u, content: `as ${i + 1}` })) } })
+
+describe("a source that takes its own request", () => {
+  test("its pages come back, at most n", async () => {
+    const f = fakeFetch({ anysearch: ok(asReply(urls("a", 8))) })
+    const pages = await askSource(AS, "q", 3, undefined, f)
+    expect(pages.map((p) => p.title)).toEqual(["A1", "A2", "A3"])
+    expect(f.calls.length).toBe(1)
+    expect(f.calls[0].init.headers.Authorization).toBe("Bearer as-one-1111")
+  })
+
+  test("a refused key rests and the next is asked", async () => {
+    let n = 0
+    const f = fakeFetch({ anysearch: () => (++n === 1 ? new Response('{"message":"slow down"}', { status: 429 }) : ok(asReply(["https://a.example/1"]))) })
+    const pages = await askSource(AS, "q", 6, undefined, f)
+    expect(pages.map((p) => p.url)).toEqual(["https://a.example/1"])
+    expect(f.calls.map((c) => c.init.headers.Authorization)).toEqual(["Bearer as-one-1111", "Bearer as-two-2222"])
+    expect(keysInTurn(AS)).toEqual(["as-two-2222"])
+  })
+
+  test("a key refused with no other is said with its status, and then rests", async () => {
+    const one = S("anysearch", ["as-one-1111"])
+    const f = fakeFetch({ anysearch: () => new Response('{"message":"nope"}', { status: 401 }) })
+    const err = await askSource(one, "q", 6, undefined, f).catch((e) => e)
+    expect(err).toBeInstanceOf(Refused)
+    expect(err.status).toBe(401)
+    expect(err.message).toContain("(turned away)")
+    expect(restFor("anysearch", 401).why).toBe("turned away")
+    const again = await askSource(one, "q", 6, undefined, f).catch((e) => e)
+    expect(again.message).toBe("every key is resting after a refusal")
+    expect(f.calls.length).toBe(1)
+  })
+
+  test("one that took no answer in time is said so", async () => {
+    const c = new AbortController()
+    c.abort()
+    const f = fakeFetch({ anysearch: () => { throw new Error("aborted") } })
+    const err = await askSource(AS, "q", 6, c.signal, f).catch((e) => e)
+    expect(err.message).toBe("no answer in time")
+  })
+
+  test("its error uses a local reason without echoing the upstream body or key", async () => {
+    const key = "se-143c560fa2"
+    const f = fakeFetch({ serper: () => new Response(JSON.stringify({ message: `key ${key} is not allowed` }), { status: 400 }) })
+    const err = await askSource(S("serper", [key]), "q", 6, undefined, f).catch((e) => e)
+    expect(err).toBeInstanceOf(Error)
+    expect(err.status).toBeUndefined()
+    expect(err.message).toContain("400")
+    expect(err.message).not.toContain("not allowed")
+    expect(err.message).not.toContain(key)
   })
 })
 
@@ -198,5 +253,239 @@ describe("order", () => {
       const got = await mixSearch({ query: "q", count: 6, sources: [D, Y, T], order, random, fetchImpl: f })
       expect(got.map((p) => p.title)).toEqual(["D1", "Y1", "D2", "Y2"])
     }
+  })
+})
+
+describe("redaction and abort preservation", () => {
+  test("logs and final errors never leak encoded keys, truncated/normalized queries, or session IDs", async () => {
+    const serpKey = "sp+secret/key=123 456"
+    const serpEnc = encodeURIComponent(serpKey)
+    const serpParams = new URLSearchParams({ k: serpKey }).toString().slice(2)
+    const zhipuKey = "zp-secret-key-9999"
+    const deepseekKey = "Ds+Secret/Key=8888"
+    const deepseekEncLower = encodeURIComponent(deepseekKey).replace(/%[0-9A-F]{2}/g, (m) => m.toLowerCase())
+    const volcKey = "vc-secret-key-7777"
+    const mcpKey = "zc-secret-key-6666"
+    const sessionLeak = "sess-leak-ident-999"
+
+    // Query > 130 chars with extra whitespace so 70/100/128-char prefixes and normalized forms are all distinct
+    const query = "  alpha   beta   gamma " + "x".repeat(55) + "Y".repeat(35) + "Z".repeat(35) + " tail-end  "
+    const prefix70 = [...query].slice(0, 70).join("")
+    const prefix100 = [...query].slice(0, 100).join("")
+    const prefix128 = [...query].slice(0, 128).join("")
+    const normalized = query.trim().replace(/\s+/g, " ")
+
+    const sources = [
+      S("serpapi", [serpKey]),
+      S("zhipu", [zhipuKey]),
+      S("deepseek", [deepseekKey]),
+      S("volcengine", [volcKey]),
+      S("parallel", [""]),
+      S("zai-coding", [mcpKey]),
+    ]
+
+    const f = async (url) => {
+      if (url.includes("serpapi.com")) {
+        return new Response(JSON.stringify({ error: `bad url api_key=${serpEnc} & ${serpParams} raw=${serpKey}` }), {
+          status: 401,
+          headers: { "retry-after": `secret-${serpKey}` },
+        })
+      }
+      if (url.includes("open.bigmodel.cn")) {
+        return new Response(JSON.stringify({ code: 1211, message: `rejected query: ${prefix70}` }), { status: 200 })
+      }
+      if (url.includes("deepseek.com")) {
+        return new Response(JSON.stringify({ error: { message: `echo ${prefix128} and ${deepseekEncLower}` } }), { status: 400 })
+      }
+      if (url.includes("feedcoopapi.com")) {
+        return new Response(JSON.stringify({ ResponseMetadata: { Error: { CodeN: 10400, Message: `echo ${prefix100}` } } }), { status: 200 })
+      }
+      if (url.includes("mcp.parallel.ai")) {
+        return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, error: { code: -32602, message: `bad query: ${normalized}` } }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        })
+      }
+      if (url.includes("api.z.ai")) {
+        return new Response(JSON.stringify({ error: { message: `init refused for ${mcpKey} session=${sessionLeak}` } }), {
+          status: 401,
+          headers: { "retry-after": "not-a-valid-date-or-seconds" },
+        })
+      }
+      return new Response("", { status: 500 })
+    }
+
+    const logs = []
+    const err = await mixSearch({ query, count: 6, sources, width: 6, fetchImpl: f, log: (e) => logs.push(e) }).catch((e) => e)
+    expect(err).toBeInstanceOf(Error)
+    expect(logs.length).toBe(1)
+
+    const logText = JSON.stringify(logs[0])
+    const forbidden = [
+      serpKey, serpEnc, serpParams,
+      zhipuKey, deepseekKey, deepseekEncLower, volcKey, mcpKey,
+      sessionLeak, query.trim(), prefix70, prefix100, prefix128, normalized,
+    ]
+    for (const secret of forbidden) {
+      expect(err.message).not.toContain(secret)
+      expect(logText).not.toContain(secret)
+    }
+  })
+
+  test("restFor ignores invalid Retry-After strings and accepts valid seconds or IMF-fixdate", () => {
+    const now = Date.parse("Sat, 12 Dec 2026 00:00:00 GMT")
+    expect(restFor("serpapi", 429, "120", now).ms).toBe(120_000)
+    expect(restFor("serpapi", 429, "Sat, 12 Dec 2026 00:03:00 GMT", now).ms).toBe(180_000)
+    // Invalid / smuggling Retry-After values fall back to default 60s
+    expect(restFor("serpapi", 429, "secret 2026", now).ms).toBe(60_000)
+    expect(restFor("serpapi", 429, "9".repeat(50), now).ms).toBe(60_000)
+    expect(restFor("serpapi", 429, "Tue, 31 Feb 2026 00:00:00 GMT", now).ms).toBe(60_000)
+  })
+
+  test("keys containing replacement metacharacters ($&) never expand into leaked secrets", async () => {
+    const trickyKey = "sk-12345678$&"
+    const encoded = encodeURIComponent(trickyKey)
+    const f = async () =>
+      new Response(JSON.stringify({ error: { message: `bad api_key=${encoded} raw=${trickyKey}` } }), { status: 400 })
+    const logs = []
+    const err = await mixSearch({ query: "hello world", count: 6, sources: [S("deepseek", [trickyKey])], fetchImpl: f, log: (e) => logs.push(e) }).catch((e) => e)
+    expect(err.message).not.toContain(trickyKey)
+    expect(err.message).not.toContain(encoded)
+    expect(JSON.stringify(logs[0])).not.toContain(trickyKey)
+    expect(JSON.stringify(logs[0])).not.toContain(encoded)
+  })
+
+  test("askSource scrubs query before 200-char slicing so boundary-straddling queries never leak", async () => {
+    const query = "sensitive-boundary-query-token-987654321"
+    const padded = "x".repeat(185) + query + " trailing"
+    const f = async () => new Response(padded, { status: 500 })
+    const logs = []
+    const err = await mixSearch({ query, count: 6, sources: [D], fetchImpl: f, log: (e) => logs.push(e) }).catch((e) => e)
+    expect(err.message).not.toContain("sensitive-boundary")
+    expect(JSON.stringify(logs[0])).not.toContain("sensitive-boundary")
+  })
+
+  test("HTTP 429 with invalid Retry-After header drops the header and uses default 60s rest", async () => {
+    const key = "sp-key-invalid-ra"
+    const source = S("serpapi", [key])
+    const clock = 2_000_000
+    const f = async () => new Response("slow down", { status: 429, headers: { "retry-after": "secret 2026" } })
+    const err = await askSource(source, "latest go", 6, undefined, f, () => clock).catch((e) => e)
+    expect(err).toBeInstanceOf(Refused)
+    expect(err.status).toBe(429)
+    expect(err.retryAfter).toBe("")
+    expect(keysInTurn(source, clock + 59_000)).toEqual([])
+    expect(keysInTurn(source, clock + 60_000)).toEqual([key])
+  })
+
+  test("askSource preserves 429 and Retry-After when aborted while reading body, without trying next key", async () => {
+    const keys = ["ds-first-1111", "ds-second-2222"]
+    const source = S("deepseek", keys)
+    const controller = new AbortController()
+    const clock = 3_000_000
+    let calls = 0
+    const f = async () => {
+      calls++
+      return {
+        status: 429,
+        headers: new Headers({ "retry-after": "120" }),
+        async text() {
+          controller.abort()
+          throw new Error("aborted while reading body")
+        },
+      }
+    }
+    const err = await askSource(source, "latest go", 6, controller.signal, f, () => clock).catch((e) => e)
+    expect(err.message).toBe("no answer in time")
+    expect(calls).toBe(1)
+    expect(keysInTurn(source, clock + 119_000)).toEqual([keys[1]])
+    expect(keysInTurn(source, clock + 120_000).sort()).toEqual([...keys].sort())
+  })
+
+  // 1-2 character queries get no length gate in hide(): the log and the final
+  // error hide them whole, encoding included. A single-character query also
+  // folds that letter everywhere in the message (known, disclosed trade-off:
+  // scrubBody's >=3 gate would keep "Re…uestLimitExceeded"-style error codes
+  // readable only by letting short queries through in askSource).
+  test("mixSearch hides a single-character query from logs and final error on legacy sources (accepted collateral: the message loses that letter everywhere)", async () => {
+    const logs = []
+    const f = async () => new Response(JSON.stringify({ message: "a is not a query" }), { status: 500 })
+    const err = await mixSearch({
+      query: "a",
+      sources: [S("deepseek", ["ds-single-char-key-1234"])],
+      fetchImpl: f,
+      log: (entry) => logs.push(entry),
+    }).catch((e) => e)
+    expect(err).toBeInstanceOf(Error)
+    expect(err.message).not.toContain("a is not")
+    expect(JSON.stringify(logs[0])).not.toContain("a is not")
+  })
+
+  test("mixSearch hides 1-2 character queries and their lowercase %xx encoding from logs and final error on legacy sources", async () => {
+    for (const [query, echoed] of [
+      ["AI", "AI"],
+      ["A+", "A%2b"],
+    ]) {
+      const logs = []
+      const f = async () => new Response(JSON.stringify({ message: `failed for ${echoed} token` }), { status: 500 })
+      const err = await mixSearch({
+        query,
+        sources: [S("deepseek", ["ds-short-query-key-1234"])],
+        fetchImpl: f,
+        log: (entry) => logs.push(entry),
+      }).catch((e) => e)
+      expect(err).toBeInstanceOf(Error)
+      expect(err.message).not.toContain(echoed)
+      expect(err.message).not.toContain(query)
+      expect(JSON.stringify(logs[0])).not.toContain(echoed)
+      expect(JSON.stringify(logs[0])).not.toContain(query)
+    }
+  })
+
+  test("a custom gateway address never reaches the log or the final error when the network call fails", async () => {
+    const gateway = "https://gw.internal.example:8443/v1"
+    const key = "sk-gateway-leak-secret-1234"
+    const query = "gateway leak audit"
+    const throwWithUrl = async (url) => {
+      throw new Error(`fetch failed ${url}`)
+    }
+    for (const vendor of ["brave", "exa"]) {
+      resetState()
+      const source = S(vendor, [key], gateway)
+      const direct = await askSource(source, query, 3, undefined, throwWithUrl).catch((e) => e)
+      expect(direct.message).toBe("request failed")
+      expect(direct.message).not.toContain("gw.internal.example")
+      expect(direct.message).not.toContain(key)
+      const logs = []
+      const mixed = await mixSearch({ query, count: 3, sources: [source], fetchImpl: throwWithUrl, log: (entry) => logs.push(entry) }).catch((e) => e)
+      expect(mixed.message).toBe(`${vendor}: request failed`)
+      expect(JSON.stringify(logs)).not.toContain("gw.internal.example")
+      expect(JSON.stringify(logs)).not.toContain(key)
+    }
+    resetState()
+    const brave = S("brave", [key], gateway)
+    const readFails = async () => ({
+      status: 500,
+      headers: { get: () => null },
+      text: async () => {
+        throw new Error(`read failed ${gateway}/res/v1/web/search?q=${encodeURIComponent(query)}`)
+      },
+    })
+    const readErr = await askSource(brave, query, 3, undefined, readFails).catch((e) => e)
+    expect(readErr.message).toBe("request failed")
+    expect(readErr.message).not.toContain("gw.internal.example")
+    const badShape = async () => new Response(JSON.stringify({ results: "nope" }), { status: 200 })
+    const shapeErr = await askSource(S("you", [key], gateway), query, 3, undefined, badShape).catch((e) => e)
+    expect(shapeErr.message).toBe("unexpected reply: no results in it")
+    expect(shapeErr.message).not.toContain("gw.internal.example")
+    resetState()
+    const refusalEcho = async () => new Response(JSON.stringify({ message: `denied via ${gateway} key=${key}` }), { status: 401 })
+    const refused = await askSource(S("brave", [key], gateway), query, 3, undefined, refusalEcho).catch((e) => e)
+    expect(refused.message).not.toContain("gw.internal.example")
+    expect(refused.message).not.toContain(key)
+    resetState()
+    const refusedEx = await askSource(S("exa", [key], gateway), query, 3, undefined, refusalEcho).catch((e) => e)
+    expect(refusedEx.message).not.toContain("gw.internal.example")
+    expect(refusedEx.message).not.toContain(key)
   })
 })

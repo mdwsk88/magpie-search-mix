@@ -4,14 +4,18 @@
 // behaves as that API does in magpie.
 //
 // A vendor is { name, base, paths, keyOptional?, needsURL?, request, pages,
-// inBodyError? }:
+// inBodyError? }, or { name, base, paths, keyOptional?, execute } when the API
+// makes its own request (vendors-rest.js, vendors-mcp.js):
 //   request({ base, key, query, n, url }) → { url, init }  the HTTP request
 //   pages(json) → [{ title, url, text, age }]              its pages, in order
 //   inBodyError(json, status) → { status, msg } | null     an error some APIs
 //                                                          send with a 200
 // Adding a search API is adding an entry here, with tests in test/vendors.test.js.
 
-export const VERSION = "0.2.0"
+import { REST } from "./vendors-rest.js"
+import { MCP } from "./vendors-mcp.js"
+
+export const VERSION = "0.3.0"
 export const USER_AGENT = `magpie-search-mix/${VERSION} (+https://github.com/mdwsk88/magpie-search-mix)`
 
 // the most of a page's text passed on; magpie cuts it again to its own limit
@@ -41,6 +45,82 @@ export function clip(s, n = PAGE_TEXT) {
   return r.length <= n ? s : r.slice(0, n).join("") + "…"
 }
 
+const IMF_FIXDATE = /^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), \d{2} (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{4} \d{2}:\d{2}:\d{2} GMT$/
+
+// validRetryAfter keeps only a non-negative integer-seconds value (up to 10 digits)
+// or a strict RFC 9110 IMF-fixdate so upstream headers cannot smuggle arbitrary text.
+export function validRetryAfter(raw) {
+  if (typeof raw !== "string") return ""
+  const s = raw.trim()
+  if (!s) return ""
+  if (/^\d{1,10}$/.test(s) && Number.isSafeInteger(Number(s))) return s
+  if (IMF_FIXDATE.test(s)) {
+    const ts = Date.parse(s)
+    if (!Number.isNaN(ts) && new Date(ts).toUTCString() === s) return s
+  }
+  return ""
+}
+
+// statusReason maps an HTTP status to a purely local reason string without echoing upstream text.
+export function statusReason(status) {
+  const n = Number(status)
+  if (n === 401 || n === 403) return `${n}: turned away`
+  if (n === 402) return `${n}: out of credit`
+  if (n === 429) return `${n}: rate limited`
+  if (n >= 500 && n < 600) return `${n}: server error`
+  return `${n}: HTTP error`
+}
+
+// failure carries the status (and validated Retry-After) that mix.js uses to rest a refused key.
+export function failure(status, message, retryAfter) {
+  const e = new Error(message)
+  e.status = status
+  const ra = validRetryAfter(retryAfter)
+  if (ra) e.retryAfter = ra
+  return e
+}
+
+export function discard(res) {
+  try {
+    const p = res?.body?.cancel?.()
+    if (p && typeof p.catch === "function") p.catch(() => {})
+  } catch {}
+}
+
+// callJSON sends a JSON HTTP request without following redirects or echoing upstream error bodies.
+export async function callJSON(fetchImpl, { url, init }, signal, { fixed = {} } = {}) {
+  let res
+  try {
+    res = await fetchImpl(url, { ...init, signal, redirect: "manual" })
+  } catch {
+    if (signal?.aborted) throw new Error("no answer in time")
+    throw new Error("request failed")
+  }
+  if (res.status >= 300 && res.status < 400) {
+    discard(res)
+    throw new Error(`${res.status}: it sends the search on to another address, which isn't given its key; set that address instead`)
+  }
+  if (res.status < 200 || res.status >= 300) {
+    const retryAfter = res.headers?.get?.("retry-after") ?? ""
+    discard(res)
+    throw failure(res.status, fixed[res.status] ?? statusReason(res.status), retryAfter)
+  }
+  let body
+  try {
+    body = await res.text()
+  } catch {
+    if (signal?.aborted) throw new Error("no answer in time")
+    throw new Error("request failed")
+  }
+  let json
+  try {
+    json = JSON.parse(body)
+  } catch {}
+  if (json === undefined) throw new Error("unexpected reply: not JSON")
+  if (!json || typeof json !== "object" || Array.isArray(json)) throw new Error("unexpected reply: not an object")
+  return json
+}
+
 export function firstRunes(s, n) {
   const r = [...s]
   return r.length > n ? r.slice(0, n).join("") : s
@@ -60,6 +140,19 @@ export function field(o, name) {
 
 function page(title, url, text, age) {
   return { title: plain(title) || url, url, text: clip(plain(text)), age: str(age) }
+}
+
+// webPage drops a hit nobody can open: no http(s) address, or one with a login.
+export function webPage(title, url, text, age) {
+  const s = str(url).trim()
+  let u
+  try {
+    u = new URL(s)
+  } catch {
+    return undefined
+  }
+  if ((u.protocol !== "http:" && u.protocol !== "https:") || u.username || u.password) return undefined
+  return page(title, s, text, age)
 }
 
 // generic reads {results: [{title, url, content | summary | text |
@@ -188,14 +281,14 @@ export function wsaCntFor(n) {
 function headers(extra) {
   return { Accept: "application/json", "User-Agent": USER_AGENT, ...extra }
 }
-function post(url, body, extra = {}) {
+export function post(url, body, extra = {}) {
   return { url, init: { method: "POST", headers: headers({ "Content-Type": "application/json", ...extra }), body: JSON.stringify(body) } }
 }
-function get(url, query, extra = {}) {
+export function get(url, query, extra = {}) {
   const q = new URLSearchParams(Object.entries(query).map(([k, v]) => [k, String(v)]))
   return { url: `${url}?${q}`, init: { method: "GET", headers: headers(extra) } }
 }
-const bearer = (key) => (key ? { Authorization: `Bearer ${key}` } : {})
+export const bearer = (key) => (key ? { Authorization: `Bearer ${key}` } : {})
 
 export const VENDORS = {
   tavily: {
@@ -275,6 +368,8 @@ export const VENDORS = {
     request: ({ base, key, query }) => get(`${base}/search`, { q: query, format: "json" }, bearer(key)),
     pages: (j) => generic(field(j, "results")),
   },
+  ...REST,
+  ...MCP,
 }
 
 // baseOf is where a source is asked: its own address without a closing
