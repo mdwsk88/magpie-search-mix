@@ -1,6 +1,6 @@
-import { USER_AGENT, VERSION, discard, failure, field, statusReason } from "./vendors.js"
+import { discard, readChunks, readText } from "./reply.js"
+import { USER_AGENT, VERSION, failure, field, statusReason } from "./vendors.js"
 
-const MAX_BYTES = 10 * 1024 * 1024
 const LATEST_PROTOCOL_VERSION = "2025-11-25"
 const SUPPORTED_PROTOCOL_VERSIONS = new Set(["2025-11-25", "2025-06-18", "2025-03-26"])
 const MAX_TOOL_PAGES = 20
@@ -88,19 +88,8 @@ function parseJSON(raw, label) {
 
 async function readEventStream(res, signal, id, label) {
   if (!res.body) throw invalid(label, "missing body")
-  const reader = res.body.getReader()
-  const decoder = new TextDecoder()
   let buffer = ""
   let data = []
-  let bytes = 0
-  const cancel = () => {
-    try {
-      const p = reader.cancel()
-      if (p && typeof p.catch === "function") p.catch(() => {})
-    } catch {}
-  }
-  const onAbort = () => cancel()
-  signal?.addEventListener?.("abort", onAbort, { once: true })
   const dispatch = () => {
     const raw = data.join("\n")
     data = []
@@ -123,53 +112,25 @@ async function readEventStream(res, signal, id, label) {
     }
     return { rest: text }
   }
-  try {
-    for (;;) {
-      if (signal?.aborted) throw new Error("no answer in time")
-      let chunk
-      try {
-        chunk = await reader.read()
-      } catch {
-        if (signal?.aborted) throw new Error("no answer in time")
-        throw new Error("request failed")
-      }
-      const { value, done } = chunk
-      if (done) break
-      bytes += value?.byteLength ?? 0
-      if (bytes > MAX_BYTES) throw invalid(label, `payload exceeds ${MAX_BYTES} bytes`)
-      buffer += decoder.decode(value, { stream: true })
-      const step = feed(buffer)
-      buffer = step.rest
-      if (step.result !== undefined) return step.result
-    }
-    buffer += decoder.decode()
-    if (buffer) {
-      if (buffer.endsWith("\r")) buffer = buffer.slice(0, -1)
-      const result = line(buffer)
-      if (result !== undefined) return result
-      const last = dispatch()
-      if (last !== undefined) return last
-    }
-    throw invalid(label, "no matching response before stream ended")
-  } finally {
-    signal?.removeEventListener?.("abort", onAbort)
-    cancel()
-    try {
-      reader.releaseLock()
-    } catch {}
+  for await (const text of readChunks(res, signal, (what) => invalid(label, what))) {
+    const step = feed(buffer + text)
+    buffer = step.rest
+    if (step.result !== undefined) return step.result
   }
+  if (buffer) {
+    if (buffer.endsWith("\r")) buffer = buffer.slice(0, -1)
+    const result = line(buffer)
+    if (result !== undefined) return result
+    const last = dispatch()
+    if (last !== undefined) return last
+  }
+  throw invalid(label, "no matching response before stream ended")
 }
 
 async function readReply(res, signal, id, label) {
   const type = String(res.headers?.get?.("content-type") ?? "").toLowerCase()
   if (type.includes("text/event-stream")) return readEventStream(res, signal, id, label)
-  let raw
-  try {
-    raw = await res.text()
-  } catch {
-    if (signal?.aborted) throw new Error("no answer in time")
-    throw new Error("request failed")
-  }
+  const raw = await readText(res, signal, (what) => invalid(label, what))
   const result = matching(parseJSON(raw, label), id, label)
   if (result === undefined) throw invalid(label, "mismatched response ID")
   return result
@@ -278,12 +239,16 @@ export async function callSessionMCPTool(options) {
       },
       signal,
     )
-    const initialized = await readReply(res, signal, initializeID, label)
+    // An oversized or interrupted initialize reply can already own a session.
+    // Keep a validated ID for finally, without trusting a protocol version yet.
     const sid = String(res.headers?.get?.("mcp-session-id") ?? "").trim()
+    if (validSessionID(sid)) {
+      sessionID = sid
+      knownSessionIDs.add(sid)
+    }
+    const initialized = await readReply(res, signal, initializeID, label)
     if (!sid) throw invalid(label, "missing session ID")
-    if (!validSessionID(sid)) throw invalid(label, "invalid session ID")
-    sessionID = sid
-    knownSessionIDs.add(sid)
+    if (!sessionID) throw invalid(label, "invalid session ID")
 
     const negotiated = initialized.protocolVersion
     if (typeof negotiated !== "string" || !SUPPORTED_PROTOCOL_VERSIONS.has(negotiated)) {

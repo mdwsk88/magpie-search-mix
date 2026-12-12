@@ -112,6 +112,10 @@ magpie plugin options magpie-search-mix '{"width": 3}'
 | `perSourceSeconds` | `10` | how long a source is waited for before the next one takes its place |
 | `logDir` | none | a folder to log each search to (`search-mix.jsonl`): each source's time, pages or error. Never the query or a key |
 
+Each JSON reply can be up to 10 MiB. For MCP event streams the same limit applies to the bytes read through the matching event. If a successful HTTP reply exceeds the limit, the plugin tries the next source. An HTTP refusal still rests the key even if its body is too large to read.
+
+Diagnostics use local explanations and recognized error codes. They omit the upstream error message and raw response body.
+
 ## How many pages
 
 magpie gives the agent a search API's pages up to the number the search asked for. Claude Code's WebSearch and Codex's web_search name no number, so magpie uses its **Results per search** setting: 6 by default, 1 to 20 (magpie v0.1.3199 and later; before that, always 6). magpie's web-search MCP server takes the number its caller names, 1 to 20. This plugin mixes within that number.
