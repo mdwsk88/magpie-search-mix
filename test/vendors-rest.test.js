@@ -5,7 +5,7 @@
 import { beforeEach, describe, expect, test } from "bun:test"
 import { Refused, askSource, resetState, restFor } from "../src/mix.js"
 import { REST } from "../src/vendors-rest.js"
-import { USER_AGENT, VENDORS, baseOf } from "../src/vendors.js"
+import { USER_AGENT, VENDORS, baseOf, statusReason } from "../src/vendors.js"
 
 const src = (vendor, key = "", url = "") => ({ vendor, name: VENDORS[vendor].name, keys: key ? [key] : [], url, label: vendor })
 
@@ -77,7 +77,17 @@ describe("each API asked and read its own way", () => {
     const err = await fail("anysearch", "as-k", { code: 1001, message: "query too long", request_id: "r-1" })
     expect(err.status).toBeUndefined()
     expect(err.message).toContain("1001")
-    expect(err.message).toContain("query too long")
+    expect(err.message).not.toContain("query too long")
+    expect(err.message).not.toContain("r-1")
+  })
+
+  test("anysearch: max_results is capped at 10 while preserving smaller counts", async () => {
+    const sent = []
+    for (const n of [1, 6, 10, 11, 20]) {
+      const { req } = await ask("anysearch", "as-k", { code: 0, data: { results: [] } }, { n })
+      sent.push(req.body.max_results)
+    }
+    expect(sent).toEqual([1, 6, 10, 10, 10])
   })
 
   test("bocha: its web search, webPages.value read", async () => {
@@ -98,7 +108,8 @@ describe("each API asked and read its own way", () => {
     const err = await fail("bocha", "bo-k", { code: 403, message: "quota", log_id: "l-1" })
     expect(err.status).toBeUndefined()
     expect(err.message).toContain("403")
-    expect(err.message).toContain("quota")
+    expect(err.message).not.toContain("quota")
+    expect(err.message).not.toContain("l-1")
   })
 
   test("jina: its search, no page content read back", async () => {
@@ -116,7 +127,7 @@ describe("each API asked and read its own way", () => {
     const err = await fail("jina", "jn-k", { status: 40201, message: "no credit" })
     expect(err.status).toBeUndefined()
     expect(err.message).toContain("40201")
-    expect(err.message).toContain("no credit")
+    expect(err.message).not.toContain("no credit")
   })
 
   test("kagi: its search, data.search read", async () => {
@@ -130,7 +141,8 @@ describe("each API asked and read its own way", () => {
   test("kagi: an error it sends with 200 is a plain error", async () => {
     const err = await fail("kagi", "kg-k", { error: [{ code: 401, msg: "invalid key" }] })
     expect(err.status).toBeUndefined()
-    expect(err.message).toContain("invalid key")
+    expect(err.message).toContain("kagi")
+    expect(err.message).not.toContain("invalid key")
   })
 
   test("keenable: with a key it asks the keyed endpoint, its title sent", async () => {
@@ -190,6 +202,15 @@ describe("each API asked and read its own way", () => {
     expect(pages).toEqual([page("O", "https://o.example/1", "oc")])
   })
 
+  test("ollama: max_results is capped at 10 while preserving smaller counts", async () => {
+    const sent = []
+    for (const n of [1, 6, 10, 11, 20]) {
+      const { req } = await ask("ollama", "ol-k", { results: [] }, { n })
+      sent.push(req.body.max_results)
+    }
+    expect(sent).toEqual([1, 6, 10, 10, 10])
+  })
+
   test("perplexity: its search, its own date else when it last saw the page", async () => {
     const reply = { results: [
       { title: "P", url: "https://p.example/1", snippet: "ps", date: "2026-07-01" },
@@ -215,7 +236,9 @@ describe("each API asked and read its own way", () => {
   test("querit: an error it sends with 200 is a plain error", async () => {
     const err = await fail("querit", "qu-k", { error_code: 401, error_msg: "bad key", search_id: "s-1" })
     expect(err.status).toBeUndefined()
-    expect(err.message).toContain("bad key")
+    expect(err.message).toContain("401")
+    expect(err.message).not.toContain("bad key")
+    expect(err.message).not.toContain("s-1")
   })
 
   test("serpapi: GET with its key in the query, organic_results read", async () => {
@@ -229,13 +252,16 @@ describe("each API asked and read its own way", () => {
     expect(pages).toEqual([page("S", "https://s.example/1", "ss", "2026-09-01"), page("x", "https://s.example/2", "")])
   })
 
-  test("serpapi: a refusal that echoes its address is said with the key masked", async () => {
-    const key = "sp-secret-123456"
-    const err = await fail("serpapi", key, () => new Response(JSON.stringify({ error: `api_key=${key} is invalid` }), { status: 401 }))
+  test("serpapi: a refusal uses a local reason and never leaks raw or URL-encoded key", async () => {
+    const key = "sp+secret/key=123456"
+    const encoded = encodeURIComponent(key)
+    const err = await fail("serpapi", key, () => new Response(JSON.stringify({ error: `api_key=${encoded} (${key}) is invalid` }), { status: 401 }))
     expect(err).toBeInstanceOf(Refused)
     expect(err.status).toBe(401)
-    expect(err.message).toContain("invalid")
+    expect(err.message).toContain("401")
+    expect(err.message).not.toContain("invalid")
     expect(err.message).not.toContain(key)
+    expect(err.message).not.toContain(encoded)
     expect(restFor("serpapi", err.status, "").why).toBe("turned away")
   })
 
@@ -250,7 +276,8 @@ describe("each API asked and read its own way", () => {
   test("serper: a message it sends with 200 is a plain error", async () => {
     const err = await fail("serper", "se-k", { message: "Unauthorized", statusCode: 403 })
     expect(err.status).toBeUndefined()
-    expect(err.message).toContain("Unauthorized")
+    expect(err.message).toContain("serper")
+    expect(err.message).not.toContain("Unauthorized")
   })
 
   test("stepfun: its search, a snippet else its content", async () => {
@@ -358,5 +385,16 @@ describe("what every one of them leaves out or keeps", () => {
       expect(v.base.endsWith("/")).toBe(false)
       expect(v.paths.length).toBeGreaterThan(0)
     }
+  })
+
+  test("statusReason maps HTTP statuses locally without dead vendor branches", () => {
+    expect(statusReason(401)).toBe("401: turned away")
+    expect(statusReason(403)).toBe("403: turned away")
+    expect(statusReason(402)).toBe("402: out of credit")
+    expect(statusReason(429)).toBe("429: rate limited")
+    expect(statusReason(503)).toBe("503: server error")
+    expect(statusReason(400)).toBe("400: HTTP error")
+    expect(statusReason(432, "tavily")).toBe("432: HTTP error")
+    expect(statusReason(433, "tavily")).toBe("433: HTTP error")
   })
 })

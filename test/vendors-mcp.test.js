@@ -67,9 +67,9 @@ function session(handlers) {
   return f
 }
 
-const handshake = ({ sid = "sess-abc-123", protocol = "2025-06-18", tools = [] } = {}) => ({
+const handshake = ({ sid = "sess-abc-123", protocol = "2025-06-18", capabilities = { tools: {} }, tools = [] } = {}) => ({
   initialize: (body) =>
-    new Response(JSON.stringify({ jsonrpc: "2.0", id: body.id, result: { protocolVersion: protocol, capabilities: {}, serverInfo: { name: "stub" } } }), {
+    new Response(JSON.stringify({ jsonrpc: "2.0", id: body.id, result: { protocolVersion: protocol, capabilities, serverInfo: { name: "stub" } } }), {
       status: 200,
       headers: { "content-type": "application/json", "mcp-session-id": sid },
     }),
@@ -244,7 +244,7 @@ describe("the MCP sources", () => {
   test("a session reply read from SSE, notifications before the result", async () => {
     const f = session({
       initialize: (body) =>
-        new Response(JSON.stringify({ jsonrpc: "2.0", id: body.id, result: { protocolVersion: "2025-06-18" } }), {
+        new Response(JSON.stringify({ jsonrpc: "2.0", id: body.id, result: { protocolVersion: "2025-06-18", capabilities: { tools: {} } } }), {
           status: 200,
           headers: { "content-type": "application/json", "mcp-session-id": "sess-sse-1234" },
         }),
@@ -258,7 +258,7 @@ describe("the MCP sources", () => {
 })
 
 describe("what the MCP transport refuses", () => {
-  test("a JSON-RPC error is a plain error", async () => {
+  test("a JSON-RPC error is a plain error without echoing upstream error text", async () => {
     const err = await fail("parallel", "", () =>
       new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, error: { code: -32602, message: "bad arguments" } }), {
         status: 200,
@@ -267,7 +267,8 @@ describe("what the MCP transport refuses", () => {
     )
     expect(err.status).toBeUndefined()
     expect(err.message).toContain("MCP error")
-    expect(err.message).toContain("bad arguments")
+    expect(err.message).toContain("-32602")
+    expect(err.message).not.toContain("bad arguments")
   })
 
   test("a tool that says it failed is a plain error", async () => {
@@ -311,14 +312,14 @@ describe("what the MCP transport refuses", () => {
     expect(f.asked.length).toBe(1)
   })
 
-  test("a session offering no supported tool says what it offers", async () => {
+  test("a session offering no supported tool fails with a local message", async () => {
     const f = session({ ...handshake({ sid: "sess-tools-1234", tools: [{ name: "something_else" }] }) })
     const err = await askSource(src("zai-coding", "zc-key-1234"), "q", 6, undefined, f).catch((e) => e)
     expect(err.message).toContain("did not publish")
-    expect(err.message).toContain("something_else")
+    expect(err.message).not.toContain("something_else")
   })
 
-  test("a session's JSON-RPC error is said, and the session closed", async () => {
+  test("a session's JSON-RPC error uses a local message, and the session is closed", async () => {
     const f = session({
       ...handshake({ sid: "sess-rpc-1234", tools: [searchTool()] }),
       "tools/call": (body) =>
@@ -330,7 +331,8 @@ describe("what the MCP transport refuses", () => {
     const err = await askSource(src("zai-coding", "zc-key-1234"), "q", 6, undefined, f).catch((e) => e)
     expect(err.status).toBeUndefined()
     expect(err.message).toContain("MCP error")
-    expect(err.message).toContain("upstream broke")
+    expect(err.message).toContain("-32000")
+    expect(err.message).not.toContain("upstream broke")
     expect(f.asked.at(-1).method).toBe("DELETE")
   })
 
@@ -378,6 +380,7 @@ describe("what the MCP transport refuses", () => {
     expect(err.status).toBe(401)
     expect(err.retryAfter).toBe("9")
     expect(err.message).not.toContain(key)
+    expect(err.message).not.toContain("sess-leaky-1234")
     expect(f.asked.length).toBe(1)
   })
 
@@ -446,5 +449,255 @@ describe("the four in the list", () => {
       expect(typeof VENDORS[id].execute).toBe("function")
       expect(VENDORS[id].request).toBeUndefined()
     }
+  })
+})
+
+describe("MCP negotiation, pagination, session recovery, and abort on cleanup", () => {
+  test("unsupported protocol version stops before notifications/initialized and cleans up the session", async () => {
+    const f = session({
+      ...handshake({ sid: "sess-bad-ver", protocol: "2024-01-01", capabilities: { tools: {} }, tools: [searchTool()] }),
+    })
+    const err = await askSource(src("zai-coding", "zc-key-1234"), "latest go", 6, undefined, f).catch((e) => e)
+    expect(err.message).toContain("unsupported protocol version")
+    expect(f.asked.map((c) => c.body?.method ?? c.method)).toEqual(["initialize", "DELETE"])
+    expect(f.asked[1].headers["Mcp-Session-Id"]).toBe("sess-bad-ver")
+    expect(f.asked[1].headers["MCP-Protocol-Version"]).toBeUndefined()
+  })
+
+  test("missing tools capability stops before tools/list and cleans up with negotiated protocol version", async () => {
+    const f = session({
+      ...handshake({ sid: "sess-no-tools", protocol: "2025-11-25", capabilities: {}, tools: [searchTool()] }),
+    })
+    const err = await askSource(src("zai-coding", "zc-key-1234"), "latest go", 6, undefined, f).catch((e) => e)
+    expect(err.message).toContain("does not support tools")
+    expect(f.asked.map((c) => c.body?.method ?? c.method)).toEqual(["initialize", "DELETE"])
+    expect(f.asked[1].headers["Mcp-Session-Id"]).toBe("sess-no-tools")
+    expect(f.asked[1].headers["MCP-Protocol-Version"]).toBe("2025-11-25")
+  })
+
+  test("tools/list follows nextCursor when the target tool is only on page 2", async () => {
+    let listCalls = 0
+    const f = session({
+      ...handshake({ sid: "sess-page-2" }),
+      "tools/list": (body) => {
+        listCalls++
+        if (listCalls === 1) return rpc(body.id, { tools: [{ name: "other_tool" }], nextCursor: "cursor-2" })
+        expect(body.params).toEqual({ cursor: "cursor-2" })
+        return rpc(body.id, { tools: [searchTool()] })
+      },
+      "tools/call": (body) => rpc(body.id, { structuredContent: { results: [{ title: "P2", link: "https://p2.example/1", content: "ok" }] } }),
+    })
+    const pages = await askSource(src("zai-coding", "zc-key-1234"), "latest go", 6, undefined, f)
+    expect(listCalls).toBe(2)
+    expect(pages).toEqual([page("P2", "https://p2.example/1", "ok")])
+    expect(f.asked.at(-1).method).toBe("DELETE")
+  })
+
+  test("tools/list rejects repeated pagination cursors and cleans up session", async () => {
+    const f = session({
+      ...handshake({ sid: "sess-dup-cursor" }),
+      "tools/list": (body) => rpc(body.id, { tools: [{ name: "other_tool" }], nextCursor: "same-cursor" }),
+    })
+    const err = await askSource(src("zai-coding", "zc-key-1234"), "latest go", 6, undefined, f).catch((e) => e)
+    expect(err.message).toContain("repeated pagination cursor")
+    expect(f.asked.filter((c) => c.body?.method === "tools/list").length).toBe(2)
+    expect(f.asked.at(-1).method).toBe("DELETE")
+  })
+
+  test("tools/list stops infinite pagination after page limit and cleans up session", async () => {
+    let n = 0
+    const f = session({
+      ...handshake({ sid: "sess-inf-pages" }),
+      "tools/list": (body) => rpc(body.id, { tools: [{ name: `other_${++n}` }], nextCursor: `c-${n}` }),
+    })
+    const err = await askSource(src("zai-coding", "zc-key-1234"), "latest go", 6, undefined, f).catch((e) => e)
+    expect(err.message).toContain("too many tool pages")
+    expect(f.asked.at(-1).method).toBe("DELETE")
+  })
+
+  test("expired session (404) during tools/list re-initializes once without old ID and calls tools/call only once", async () => {
+    let initCount = 0
+    let listCount = 0
+    let callCount = 0
+    const f = session({
+      initialize: (body) => {
+        initCount++
+        return new Response(
+          JSON.stringify({ jsonrpc: "2.0", id: body.id, result: { protocolVersion: "2025-11-25", capabilities: { tools: {} } } }),
+          { status: 200, headers: { "content-type": "application/json", "mcp-session-id": `sess-${initCount}` } },
+        )
+      },
+      "notifications/initialized": () => new Response(null, { status: 202 }),
+      "tools/list": (body) => {
+        listCount++
+        if (listCount === 1) return new Response("session expired", { status: 404 })
+        return rpc(body.id, { tools: [searchTool()] })
+      },
+      "tools/call": (body) => {
+        callCount++
+        return rpc(body.id, { structuredContent: { results: [{ title: "Recovered", link: "https://rec.example/1", content: "ok" }] } })
+      },
+    })
+    const pages = await askSource(src("zai-coding", "zc-key-1234"), "latest go", 6, undefined, f)
+    expect(pages).toEqual([page("Recovered", "https://rec.example/1", "ok")])
+    expect(initCount).toBe(2)
+    expect(callCount).toBe(1)
+    const inits = f.asked.filter((c) => c.body?.method === "initialize")
+    expect(inits[0].headers["Mcp-Session-Id"]).toBeUndefined()
+    expect(inits[1].headers["Mcp-Session-Id"]).toBeUndefined()
+    expect(inits[1].headers["MCP-Protocol-Version"]).toBeUndefined()
+    const deletes = f.asked.filter((c) => c.method === "DELETE")
+    expect(deletes.length).toBe(1)
+    expect(deletes[0].headers["Mcp-Session-Id"]).toBe("sess-2")
+  })
+
+  test("429 with Retry-After is preserved when aborted during DELETE cleanup, and next key is not tried", async () => {
+    const keys = ["zc-first-1111", "zc-second-2222"]
+    const controller = new AbortController()
+    let clock = 1_000_000
+    const now = () => clock
+    const asked = []
+    const f = async (url, init) => {
+      const body = init.body ? JSON.parse(init.body) : undefined
+      asked.push({ method: init.method, auth: init.headers.Authorization, rpcMethod: body?.method })
+      if (init.method === "DELETE") {
+        controller.abort()
+        return new Response(null, { status: 204 })
+      }
+      if (body.method === "initialize") {
+        return new Response(
+          JSON.stringify({ jsonrpc: "2.0", id: body.id, result: { protocolVersion: "2025-11-25", capabilities: { tools: {} } } }),
+          { status: 200, headers: { "content-type": "application/json", "mcp-session-id": "sess-429-abort" } },
+        )
+      }
+      if (body.method === "notifications/initialized") return new Response(null, { status: 202 })
+      if (body.method === "tools/list") return rpc(body.id, { tools: [searchTool()] })
+      if (body.method === "tools/call") {
+        return new Response("slow down", { status: 429, headers: { "retry-after": "120" } })
+      }
+      return new Response("", { status: 500 })
+    }
+
+    const source = src("zai-coding", keys)
+    const err = await askSource(source, "latest go", 6, controller.signal, f, now).catch((e) => e)
+    expect(err.message).toBe("no answer in time")
+    // Only the first key was ever used; second key was never tried after abort
+    expect(asked.every((c) => c.auth === `Bearer ${keys[0]}`)).toBe(true)
+    expect(asked.some((c) => c.method === "DELETE")).toBe(true)
+    // First key is still resting for the full 120s Retry-After window
+    expect(keysInTurn(source, clock + 119_000)).toEqual([keys[1]])
+    expect(keysInTurn(source, clock + 120_000).sort()).toEqual([...keys].sort())
+  })
+
+  test("expired session (404) during notifications/initialized re-initializes once and calls tools/call once", async () => {
+    let initCount = 0
+    let notifyCount = 0
+    let callCount = 0
+    const f = session({
+      initialize: (body) => {
+        initCount++
+        return new Response(
+          JSON.stringify({ jsonrpc: "2.0", id: body.id, result: { protocolVersion: "2025-11-25", capabilities: { tools: {} } } }),
+          { status: 200, headers: { "content-type": "application/json", "mcp-session-id": `sess-n-${initCount}` } },
+        )
+      },
+      "notifications/initialized": () => {
+        notifyCount++
+        if (notifyCount === 1) return new Response("gone", { status: 404 })
+        return new Response(null, { status: 202 })
+      },
+      "tools/list": (body) => rpc(body.id, { tools: [searchTool()] }),
+      "tools/call": (body) => {
+        callCount++
+        return rpc(body.id, { structuredContent: { results: [{ title: "N", link: "https://n.example/1", content: "ok" }] } })
+      },
+    })
+    const pages = await askSource(src("zai-coding", "zc-key-1234"), "latest go", 6, undefined, f)
+    expect(pages).toEqual([page("N", "https://n.example/1", "ok")])
+    expect(initCount).toBe(2)
+    expect(callCount).toBe(1)
+  })
+
+  test("expired session (404) does not re-initialize if original signal is already aborted", async () => {
+    const controller = new AbortController()
+    let initCount = 0
+    const f = session({
+      initialize: (body) => {
+        initCount++
+        return new Response(
+          JSON.stringify({ jsonrpc: "2.0", id: body.id, result: { protocolVersion: "2025-11-25", capabilities: { tools: {} } } }),
+          { status: 200, headers: { "content-type": "application/json", "mcp-session-id": `sess-ab-${initCount}` } },
+        )
+      },
+      "notifications/initialized": () => new Response(null, { status: 202 }),
+      "tools/list": () => {
+        controller.abort()
+        return new Response("expired", { status: 404 })
+      },
+    })
+    const err = await askSource(src("zai-coding", "zc-key-1234"), "latest go", 6, controller.signal, f).catch((e) => e)
+    expect(err.message).toBe("no answer in time")
+    expect(initCount).toBe(1)
+  })
+
+  test("404 during tools/call is never retried (avoids double billing) and skips redundant DELETE", async () => {
+    let initCount = 0
+    let callCount = 0
+    const f = session({
+      initialize: (body) => {
+        initCount++
+        return new Response(
+          JSON.stringify({ jsonrpc: "2.0", id: body.id, result: { protocolVersion: "2025-11-25", capabilities: { tools: {} } } }),
+          { status: 200, headers: { "content-type": "application/json", "mcp-session-id": `sess-c-${initCount}` } },
+        )
+      },
+      "notifications/initialized": () => new Response(null, { status: 202 }),
+      "tools/list": (body) => rpc(body.id, { tools: [searchTool()] }),
+      "tools/call": () => {
+        callCount++
+        return new Response("session expired", { status: 404 })
+      },
+    })
+    const err = await askSource(src("zai-coding", "zc-key-1234"), "latest go", 6, undefined, f).catch((e) => e)
+    expect(err.message).toContain("404")
+    expect(initCount).toBe(1)
+    expect(callCount).toBe(1)
+    expect(f.asked.some((c) => c.method === "DELETE")).toBe(false)
+  })
+
+  test("consecutive 404s during discovery fail after one retry without redundant DELETE", async () => {
+    let initCount = 0
+    const f = session({
+      initialize: (body) => {
+        initCount++
+        return new Response(
+          JSON.stringify({ jsonrpc: "2.0", id: body.id, result: { protocolVersion: "2025-11-25", capabilities: { tools: {} } } }),
+          { status: 200, headers: { "content-type": "application/json", "mcp-session-id": `sess-2x-${initCount}` } },
+        )
+      },
+      "notifications/initialized": () => new Response(null, { status: 202 }),
+      "tools/list": () => new Response("expired", { status: 404 }),
+    })
+    const err = await askSource(src("zai-coding", "zc-key-1234"), "latest go", 6, undefined, f).catch((e) => e)
+    expect(err.message).toContain("404")
+    expect(initCount).toBe(2)
+    expect(f.asked.some((c) => c.method === "DELETE")).toBe(false)
+  })
+
+  test("tools/list rejects non-string nextCursor and cleans up session", async () => {
+    const f = session({
+      ...handshake({ sid: "sess-bad-cursor" }),
+      "tools/list": (body) => rpc(body.id, { tools: [{ name: "other" }], nextCursor: 12345 }),
+    })
+    const err = await askSource(src("zai-coding", "zc-key-1234"), "latest go", 6, undefined, f).catch((e) => e)
+    expect(err.message).toContain("invalid pagination cursor")
+    expect(f.asked.at(-1).method).toBe("DELETE")
+  })
+
+  test("mismatched JSON-RPC response ID in JSON reply throws an invalid MCP response error", async () => {
+    const err = await fail("parallel", "", () => rpc(999, { structuredContent: { results: [] } }))
+    expect(err.status).toBeUndefined()
+    expect(err.message).toContain("Invalid Parallel MCP response")
+    expect(err.message).toContain("mismatched response ID")
   })
 })

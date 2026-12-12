@@ -1,39 +1,8 @@
-import { field, get, post, webPage } from "./vendors.js"
+import { callJSON as call, field, get, post, webPage } from "./vendors.js"
 import { callMCPSearch, callSessionMCPTool, extractMCPResults } from "./mcp.js"
 
 const PARALLEL_MCP = "https://mcp.parallel.ai/mcp"
 const TINYFISH_MCP = "https://agent.tinyfish.ai/mcp"
-
-function failure(status, message, retryAfter) {
-  const e = new Error(message)
-  e.status = status
-  if (retryAfter) e.retryAfter = retryAfter
-  return e
-}
-
-function words(json, body, status) {
-  const word = field(field(json, "error"), "message") ?? field(json, "message") ?? field(json, "error")
-  if (typeof word === "string" && word.trim()) return `${status} ${word.trim().slice(0, 200)}`
-  const text = String(body ?? "").replace(/\s+/g, " ").trim().slice(0, 200)
-  return text ? `${status} ${text}` : `${status}: it turned the search away`
-}
-
-async function call(fetchImpl, request, signal) {
-  const res = await fetchImpl(request.url, { ...request.init, signal, redirect: "manual" })
-  if (res.status >= 300 && res.status < 400) {
-    throw new Error(`${res.status}: it sends the search on to another address, which isn't given its key; set that address instead`)
-  }
-  const retryAfter = res.headers?.get?.("retry-after") ?? ""
-  const body = await res.text()
-  let json
-  try {
-    json = JSON.parse(body)
-  } catch {}
-  if (res.status < 200 || res.status >= 300) throw failure(res.status, words(json, body, res.status), retryAfter)
-  if (json === undefined) throw new Error("unexpected reply: not JSON")
-  if (!json || typeof json !== "object" || Array.isArray(json)) throw new Error("unexpected reply: not an object")
-  return json
-}
 
 function rows(list, what) {
   if (!Array.isArray(list)) throw new Error(`no ${what} in it`)
@@ -95,6 +64,8 @@ export const MCP = {
         const json = await call(fetchImpl, post(`${base}/v1/search`, body, { "x-api-key": key }), signal)
         return parallelPages(rows(field(json, "results"), "results")).slice(0, n)
       }
+      // Keyless Parallel uses stateless direct tools/call (skips initialize/notifications/tools/list).
+      // Relies on the public endpoint accepting direct calls without a negotiated Mcp-Session-Id.
       const endpoint = url ? `${base}/mcp` : PARALLEL_MCP
       const { results } = await callMCPSearch(endpoint, "web_search", { objective: q, search_queries: [q] }, { signal, fetchImpl, label: "Parallel" })
       return parallelPages(rows(results, "results")).slice(0, n)
@@ -113,6 +84,8 @@ export const MCP = {
         const root = base.endsWith("/") ? base : `${base}/`
         json = await call(fetchImpl, get(root, params, { "X-API-Key": key }), signal)
       } else {
+        // Keyless TinyFish uses stateless direct tools/call with X-TinyFish-Access-Mode: keyless
+        // (skips MCP handshake); relies on the public endpoint accepting direct calls without a session.
         const endpoint = url ? `${base}/mcp` : TINYFISH_MCP
         json = await callMCPSearch(endpoint, "search", params, { signal, fetchImpl, label: "TinyFish", headers: { "X-TinyFish-Access-Mode": "keyless" } })
       }

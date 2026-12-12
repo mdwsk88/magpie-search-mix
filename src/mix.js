@@ -15,7 +15,7 @@
 // status, so magpie doesn't rest the key field it came from.
 
 import { createHash } from "node:crypto"
-import { VENDORS, baseOf, field } from "./vendors.js"
+import { VENDORS, baseOf, field, firstRunes, validRetryAfter } from "./vendors.js"
 
 export const COUNT_DEFAULT = 6
 export const COUNT_MOST = 20
@@ -42,9 +42,9 @@ export function restFor(vendor, status, retryAfter, now = Date.now()) {
   if (status === 401 || status === 403) return { ms: 10 * 60_000, why: "turned away" }
   if (status === 402 || (vendor === "tavily" && (status === 432 || status === 433))) return { ms: 60 * 60_000, why: "out of credit" }
   let ms = 60_000
-  const s = String(retryAfter ?? "").trim()
+  const s = validRetryAfter(retryAfter)
   if (/^\d+$/.test(s)) ms = Number(s) * 1000
-  else if (s && !Number.isNaN(Date.parse(s))) ms = Date.parse(s) - now
+  else if (s) ms = Date.parse(s) - now
   return { ms: Math.min(Math.max(ms, 30_000), 10 * 60_000), why: "rate limited" }
 }
 
@@ -83,17 +83,66 @@ export function mask(key) {
   return key.length <= 8 ? "…" : `${key.slice(0, 4)}…${key.slice(-4)}`
 }
 
-function unsay(s, key) {
-  return key ? String(s).split(key).join(mask(key)) : String(s)
+function escapeRegExp(s) {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 }
 
-function errorWords(body, status) {
+// encodedRegex matches a URL-encoded form with case-insensitive %XX hex digits
+// while keeping all non-escape characters exact-case.
+function encodedRegex(encoded) {
+  const pattern = escapeRegExp(encoded).replace(/%([0-9A-Fa-f]{2})/g, (_, hex) => {
+    const a = hex[0]
+    const b = hex[1]
+    const p1 = /[a-fA-F]/.test(a) ? `[${a.toLowerCase()}${a.toUpperCase()}]` : a
+    const p2 = /[a-fA-F]/.test(b) ? `[${b.toLowerCase()}${b.toUpperCase()}]` : b
+    return `%${p1}${p2}`
+  })
+  return new RegExp(pattern, "g")
+}
+
+function replaceAllForms(text, raw, replacement) {
+  if (!raw) return text
+  const forms = new Set([raw])
+  try {
+    forms.add(encodeURIComponent(raw))
+  } catch {}
+  try {
+    forms.add(new URLSearchParams({ v: raw }).toString().slice(2))
+  } catch {}
+  let out = text
+  for (const form of [...forms].filter(Boolean).sort((a, b) => b.length - a.length)) {
+    out = form.includes("%") ? out.replace(encodedRegex(form), () => replacement) : out.split(form).join(replacement)
+  }
+  return out
+}
+
+function unsay(s, key) {
+  return key ? replaceAllForms(String(s), String(key), mask(key)) : String(s)
+}
+
+function recordRest(source, key, status, rawRetryAfter, now) {
+  const retryAfter = validRetryAfter(rawRetryAfter)
+  const t = now()
+  const r = restFor(source.vendor, status, retryAfter, t)
+  rests.set(keyID(source, key), { until: t + r.ms, why: r.why })
+  return { retryAfter, why: r.why }
+}
+
+function scrubBody(text, query, key) {
+  let out = unsay(text, key)
+  for (const q of queryVariants(query)) {
+    if (q.length >= 3) out = replaceAllForms(out, q, "…")
+  }
+  return out
+}
+
+function errorWords(body, status, query = "", key = "") {
   try {
     const j = JSON.parse(body)
     const m = field(field(j, "error"), "message") ?? field(j, "message") ?? field(field(j, "detail"), "error") ?? field(j, "detail") ?? field(j, "error")
-    if (typeof m === "string" && m.trim()) return `${status} ${m.trim()}`
+    if (typeof m === "string" && m.trim()) return `${status} ${scrubBody(m.trim(), query, key).slice(0, 200)}`
   } catch {}
-  const t = String(body ?? "").replace(/\s+/g, " ").trim().slice(0, 200)
+  const t = scrubBody(String(body ?? "").replace(/\s+/g, " ").trim(), query, key).slice(0, 200)
   return t ? `${status} ${t}` : String(status)
 }
 
@@ -108,6 +157,7 @@ export async function askSource(source, query, n, signal, fetchImpl = fetch, now
   if (typeof v.execute === "function") return askedByHook(source, keys, query, n, signal, fetchImpl, now)
   let last
   for (const key of keys) {
+    if (signal?.aborted) throw new Error("no answer in time")
     const { url, init } = v.request({ base: baseOf(source), key, query, n, url: source.url })
     let res
     try {
@@ -116,7 +166,16 @@ export async function askSource(source, query, n, signal, fetchImpl = fetch, now
       if (signal?.aborted) throw new Error("no answer in time")
       throw new Error(unsay(e?.message ?? e, key))
     }
-    const body = await res.text()
+    let body
+    try {
+      body = await res.text()
+    } catch (e) {
+      if (signal?.aborted) {
+        if (REFUSALS.has(res.status)) recordRest(source, key, res.status, res.headers?.get?.("retry-after"), now)
+        throw new Error("no answer in time")
+      }
+      throw new Error(unsay(e?.message ?? e, key))
+    }
     if (res.status >= 300 && res.status < 400) {
       throw new Error(`${res.status}: it sends the search on to another address, which isn't given its key; set that address instead`)
     }
@@ -131,13 +190,12 @@ export async function askSource(source, query, n, signal, fetchImpl = fetch, now
     if (status >= 300) {
       const words = !msg && json !== undefined && v.errorWords ? v.errorWords(json) : null
       if (words) msg = `${status} ${words}`
-      if (!msg) msg = errorWords(body, status)
-      msg = unsay(msg, key)
+      if (!msg) msg = errorWords(body, status, query, key)
+      else msg = scrubBody(msg, query, key)
       if (!REFUSALS.has(status)) throw new Error(msg)
-      const retryAfter = res.headers?.get?.("retry-after") ?? ""
-      const r = restFor(source.vendor, status, retryAfter, now())
-      rests.set(keyID(source, key), { until: now() + r.ms, why: r.why })
-      last = new Refused(status, `${msg} (${r.why})`, retryAfter)
+      const { retryAfter, why } = recordRest(source, key, status, res.headers?.get?.("retry-after"), now)
+      last = new Refused(status, `${msg} (${why})`, retryAfter)
+      if (signal?.aborted) throw new Error("no answer in time")
       continue
     }
     rests.delete(keyID(source, key))
@@ -158,19 +216,21 @@ async function askedByHook(source, keys, query, n, signal, fetchImpl, now) {
   const v = VENDORS[source.vendor]
   let last
   for (const key of keys) {
+    if (signal?.aborted) throw new Error("no answer in time")
     let pages
     try {
       pages = await v.execute({ base: baseOf(source), key, query, n, url: source.url, signal, fetchImpl })
     } catch (e) {
-      if (signal?.aborted) throw new Error("no answer in time")
-      const msg = unsay(e?.message ?? e, key)
       const status = Number(e?.status)
-      if (!REFUSALS.has(status)) throw new Error(msg)
-      const retryAfter = String(e?.retryAfter ?? "")
-      const r = restFor(source.vendor, status, retryAfter, now())
-      rests.set(keyID(source, key), { until: now() + r.ms, why: r.why })
-      last = new Refused(status, `${msg} (${r.why})`, retryAfter)
-      continue
+      if (REFUSALS.has(status)) {
+        const msg = unsay(e?.message ?? e, key)
+        const { retryAfter, why } = recordRest(source, key, status, e?.retryAfter, now)
+        last = new Refused(status, `${msg} (${why})`, retryAfter)
+        if (signal?.aborted) throw new Error("no answer in time")
+        continue
+      }
+      if (signal?.aborted) throw new Error("no answer in time")
+      throw new Error(unsay(e?.message ?? e, key))
     }
     rests.delete(keyID(source, key))
     if (!Array.isArray(pages)) throw new Error("unexpected reply: no pages")
@@ -226,14 +286,37 @@ export function countOf(count) {
   return Number.isFinite(n) && n > 0 ? Math.min(n, COUNT_MOST) : COUNT_DEFAULT
 }
 
-// hide keeps the query and the keys out of what is said and logged
+function queryVariants(query) {
+  const raw = String(query ?? "")
+  const trimmed = raw.trim()
+  if (!trimmed) return []
+  const collapsed = trimmed.replace(/\s+/g, " ")
+  const bases = new Set([raw, trimmed, collapsed])
+  for (const limit of [70, 100, 128]) {
+    for (const base of [raw, trimmed, collapsed]) {
+      const cut = firstRunes(base, limit)
+      if (cut) {
+        bases.add(cut)
+        const cutTrim = cut.trim()
+        if (cutTrim) {
+          bases.add(cutTrim)
+          bases.add(cutTrim.replace(/\s+/g, " "))
+        }
+      }
+    }
+  }
+  return [...bases].filter(Boolean).sort((a, b) => b.length - a.length)
+}
+
+// hide keeps the query (including truncated/normalized/encoded forms) and keys out of what is said and logged.
+// Single- and two-character queries are hidden whole (no length gate): the cost,
+// accepted on purpose, is that such a letter is folded wherever it appears in the
+// message; scrubBody keeps its >=3 gate only so a direct askSource caller still
+// reads error codes like RequestLimitExceeded intact.
 function hide(text, query, keys) {
   let s = String(text ?? "")
-  const q = String(query ?? "").trim()
-  if (q) {
-    for (const form of [q, encodeURIComponent(q), new URLSearchParams({ q }).toString().slice(2)]) s = s.split(form).join("…")
-  }
-  for (const k of keys) if (k) s = s.split(k).join(mask(k))
+  for (const k of keys) if (k) s = replaceAllForms(s, String(k), mask(k))
+  for (const q of queryVariants(query)) s = replaceAllForms(s, q, "…")
   return s.slice(0, 300)
 }
 

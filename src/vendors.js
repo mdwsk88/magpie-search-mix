@@ -45,6 +45,82 @@ export function clip(s, n = PAGE_TEXT) {
   return r.length <= n ? s : r.slice(0, n).join("") + "…"
 }
 
+const IMF_FIXDATE = /^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), \d{2} (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{4} \d{2}:\d{2}:\d{2} GMT$/
+
+// validRetryAfter keeps only a non-negative integer-seconds value (up to 10 digits)
+// or a strict RFC 9110 IMF-fixdate so upstream headers cannot smuggle arbitrary text.
+export function validRetryAfter(raw) {
+  if (typeof raw !== "string") return ""
+  const s = raw.trim()
+  if (!s) return ""
+  if (/^\d{1,10}$/.test(s) && Number.isSafeInteger(Number(s))) return s
+  if (IMF_FIXDATE.test(s)) {
+    const ts = Date.parse(s)
+    if (!Number.isNaN(ts) && new Date(ts).toUTCString() === s) return s
+  }
+  return ""
+}
+
+// statusReason maps an HTTP status to a purely local reason string without echoing upstream text.
+export function statusReason(status) {
+  const n = Number(status)
+  if (n === 401 || n === 403) return `${n}: turned away`
+  if (n === 402) return `${n}: out of credit`
+  if (n === 429) return `${n}: rate limited`
+  if (n >= 500 && n < 600) return `${n}: server error`
+  return `${n}: HTTP error`
+}
+
+// failure carries the status (and validated Retry-After) that mix.js uses to rest a refused key.
+export function failure(status, message, retryAfter) {
+  const e = new Error(message)
+  e.status = status
+  const ra = validRetryAfter(retryAfter)
+  if (ra) e.retryAfter = ra
+  return e
+}
+
+export function discard(res) {
+  try {
+    const p = res?.body?.cancel?.()
+    if (p && typeof p.catch === "function") p.catch(() => {})
+  } catch {}
+}
+
+// callJSON sends a JSON HTTP request without following redirects or echoing upstream error bodies.
+export async function callJSON(fetchImpl, { url, init }, signal, { fixed = {} } = {}) {
+  let res
+  try {
+    res = await fetchImpl(url, { ...init, signal, redirect: "manual" })
+  } catch {
+    if (signal?.aborted) throw new Error("no answer in time")
+    throw new Error("request failed")
+  }
+  if (res.status >= 300 && res.status < 400) {
+    discard(res)
+    throw new Error(`${res.status}: it sends the search on to another address, which isn't given its key; set that address instead`)
+  }
+  if (res.status < 200 || res.status >= 300) {
+    const retryAfter = res.headers?.get?.("retry-after") ?? ""
+    discard(res)
+    throw failure(res.status, fixed[res.status] ?? statusReason(res.status), retryAfter)
+  }
+  let body
+  try {
+    body = await res.text()
+  } catch {
+    if (signal?.aborted) throw new Error("no answer in time")
+    throw new Error("request failed")
+  }
+  let json
+  try {
+    json = JSON.parse(body)
+  } catch {}
+  if (json === undefined) throw new Error("unexpected reply: not JSON")
+  if (!json || typeof json !== "object" || Array.isArray(json)) throw new Error("unexpected reply: not an object")
+  return json
+}
+
 export function firstRunes(s, n) {
   const r = [...s]
   return r.length > n ? r.slice(0, n).join("") : s

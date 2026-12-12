@@ -1,23 +1,12 @@
-import { USER_AGENT, VERSION, field } from "./vendors.js"
+import { USER_AGENT, VERSION, discard, failure, field, statusReason } from "./vendors.js"
 
 const MAX_BYTES = 10 * 1024 * 1024
 const LATEST_PROTOCOL_VERSION = "2025-11-25"
+const SUPPORTED_PROTOCOL_VERSIONS = new Set(["2025-11-25", "2025-06-18", "2025-03-26"])
+const MAX_TOOL_PAGES = 20
 
 const invalid = (label, what) => new Error(`Invalid ${label} MCP response: ${what}`)
-
-function failure(status, message, retryAfter) {
-  const e = new Error(message)
-  e.status = status
-  if (retryAfter) e.retryAfter = retryAfter
-  return e
-}
-
-function words(json, body, status) {
-  const word = field(field(json, "error"), "message") ?? field(json, "message") ?? field(json, "error")
-  if (typeof word === "string" && word.trim()) return `${status} ${word.trim().slice(0, 200)}`
-  const text = String(body ?? "").replace(/\s+/g, " ").trim().slice(0, 200)
-  return text ? `${status} ${text}` : `${status}: it turned the search away`
-}
+const isPlainObject = (value) => typeof value === "object" && value !== null && !Array.isArray(value)
 
 function secretsOf(headers) {
   const out = []
@@ -27,7 +16,7 @@ function secretsOf(headers) {
     if (key === "authorization" || key === "x-api-key") out.push(value)
     if (key === "authorization") {
       const token = value.replace(/^Bearer\s+/i, "")
-      if (token.length >= 8) out.push(token)
+      if (token) out.push(token)
     }
   }
   return out
@@ -35,7 +24,10 @@ function secretsOf(headers) {
 
 function redact(error, secrets) {
   let message = String(error?.message ?? error)
-  for (const secret of secrets) message = message.split(String(secret)).join("[redacted]")
+  const ordered = [...new Set(secrets.filter(Boolean).map(String))].sort((a, b) => b.length - a.length)
+  for (const secret of ordered) {
+    message = message.split(secret).join("[redacted]")
+  }
   message = message.slice(0, 300)
   if (error instanceof Error) {
     error.message = message
@@ -53,48 +45,36 @@ function headersFor(extra) {
   }
 }
 
-function discard(res) {
-  try {
-    const p = res?.body?.cancel?.()
-    if (p && typeof p.catch === "function") p.catch(() => {})
-  } catch {}
-}
-
 async function send(fetchImpl, url, init, signal) {
   let res
   try {
     res = await fetchImpl(url, { ...init, signal, redirect: "manual" })
-  } catch (e) {
+  } catch {
     if (signal?.aborted) throw new Error("no answer in time")
-    throw new Error(`request failed: ${e?.message ?? e}`)
+    throw new Error("request failed")
   }
   if (res.status >= 300 && res.status < 400) {
+    discard(res)
     throw new Error(`${res.status}: it sends the search on to another address, which isn't given its key; set that address instead`)
   }
   if (res.status < 200 || res.status >= 300) {
     const retryAfter = res.headers?.get?.("retry-after") ?? ""
-    let body = ""
-    try {
-      body = await res.text()
-    } catch {}
-    let json
-    try {
-      json = JSON.parse(body)
-    } catch {}
-    throw failure(res.status, words(json, body, res.status), retryAfter)
+    discard(res)
+    throw failure(res.status, statusReason(res.status), retryAfter)
   }
   return res
 }
 
 function matching(message, id, label) {
-  if (!message || typeof message !== "object" || Array.isArray(message)) throw invalid(label, "expected a JSON-RPC message")
+  if (!isPlainObject(message)) throw invalid(label, "expected a JSON-RPC message")
   if (message.id !== id) return undefined
   if (message.jsonrpc !== "2.0") throw invalid(label, "expected JSON-RPC 2.0")
   if (message.error !== undefined) {
-    const detail = field(message.error, "message") ?? message.error
-    throw new Error(`${label} MCP error: ${String(detail).slice(0, 200)}`)
+    const code = field(message.error, "code")
+    if (typeof code === "number" && Number.isInteger(code)) throw new Error(`${label} MCP error (code ${code})`)
+    throw new Error(`${label} MCP error`)
   }
-  if (!message.result || typeof message.result !== "object" || Array.isArray(message.result)) throw invalid(label, "missing result")
+  if (!isPlainObject(message.result)) throw invalid(label, "missing result")
   return message.result
 }
 
@@ -145,8 +125,15 @@ async function readEventStream(res, signal, id, label) {
   }
   try {
     for (;;) {
-      signal?.throwIfAborted?.()
-      const { value, done } = await reader.read()
+      if (signal?.aborted) throw new Error("no answer in time")
+      let chunk
+      try {
+        chunk = await reader.read()
+      } catch {
+        if (signal?.aborted) throw new Error("no answer in time")
+        throw new Error("request failed")
+      }
+      const { value, done } = chunk
       if (done) break
       bytes += value?.byteLength ?? 0
       if (bytes > MAX_BYTES) throw invalid(label, `payload exceeds ${MAX_BYTES} bytes`)
@@ -176,7 +163,16 @@ async function readEventStream(res, signal, id, label) {
 async function readReply(res, signal, id, label) {
   const type = String(res.headers?.get?.("content-type") ?? "").toLowerCase()
   if (type.includes("text/event-stream")) return readEventStream(res, signal, id, label)
-  return matching(parseJSON(await res.text(), label), id, label)
+  let raw
+  try {
+    raw = await res.text()
+  } catch {
+    if (signal?.aborted) throw new Error("no answer in time")
+    throw new Error("request failed")
+  }
+  const result = matching(parseJSON(raw, label), id, label)
+  if (result === undefined) throw invalid(label, "mismatched response ID")
+  return result
 }
 
 export async function callMCPTool(endpoint, name, args, options = {}) {
@@ -243,6 +239,8 @@ export async function callSessionMCPTool(options) {
   let sessionID
   let protocolVersion
   let requestID = 0
+  const knownSessionIDs = new Set()
+
   const head = () => ({
     Accept: "application/json, text/event-stream",
     "Content-Type": "application/json",
@@ -261,12 +259,9 @@ export async function callSessionMCPTool(options) {
     const res = await send(fetchImpl, endpoint, { method: "POST", headers: head(), body: JSON.stringify({ jsonrpc: "2.0", method }) }, signal)
     discard(res)
   }
-  const secrets = () => {
-    const out = [...secretsOf(headers)]
-    if (sessionID) out.push(sessionID)
-    return out
-  }
-  try {
+  const secrets = () => [...secretsOf(headers), ...knownSessionIDs]
+
+  const initializeSession = async () => {
     const initializeID = ++requestID
     const res = await send(
       fetchImpl,
@@ -288,24 +283,76 @@ export async function callSessionMCPTool(options) {
     if (!sid) throw invalid(label, "missing session ID")
     if (!validSessionID(sid)) throw invalid(label, "invalid session ID")
     sessionID = sid
-    if (typeof initialized.protocolVersion === "string" && initialized.protocolVersion) protocolVersion = initialized.protocolVersion
-    await notify("notifications/initialized")
-    const { result: listed } = await request("tools/list", {})
-    if (!Array.isArray(listed?.tools)) throw invalid(label, "tools must be an array")
-    const tool = toolNames.map((name) => listed.tools.find((entry) => entry?.name === name)).find(Boolean)
-    if (!tool) {
-      const available = listed.tools
-        .map((entry) => (typeof entry?.name === "string" ? entry.name : ""))
-        .filter(Boolean)
-        .slice(0, 8)
-        .join(", ")
-      throw new Error(`${label} MCP server did not publish a supported Web Search tool${available ? ` (available: ${available})` : ""}`)
+    knownSessionIDs.add(sid)
+
+    const negotiated = initialized.protocolVersion
+    if (typeof negotiated !== "string" || !SUPPORTED_PROTOCOL_VERSIONS.has(negotiated)) {
+      throw invalid(label, "unsupported protocol version")
     }
-    const schema = tool.inputSchema && typeof tool.inputSchema === "object" && !Array.isArray(tool.inputSchema) ? tool.inputSchema : {}
+    protocolVersion = negotiated
+
+    if (!isPlainObject(initialized.capabilities) || !isPlainObject(initialized.capabilities.tools)) {
+      throw invalid(label, "server does not support tools")
+    }
+  }
+
+  const discoverTools = async () => {
+    await notify("notifications/initialized")
+    const allTools = []
+    const seenCursors = new Set()
+    let cursor
+    let pageCount = 0
+    for (;;) {
+      pageCount++
+      const { result: listed } = await request("tools/list", cursor === undefined ? {} : { cursor })
+      if (!Array.isArray(listed?.tools)) throw invalid(label, "tools must be an array")
+      allTools.push(...listed.tools)
+      if (typeof toolNames[0] === "string" && allTools.some((entry) => entry?.name === toolNames[0])) break
+      const nextCursor = listed.nextCursor
+      if (nextCursor === undefined || nextCursor === null || nextCursor === "") break
+      if (typeof nextCursor !== "string") throw invalid(label, "invalid pagination cursor")
+      if (seenCursors.has(nextCursor)) throw invalid(label, "repeated pagination cursor")
+      if (pageCount >= MAX_TOOL_PAGES) throw invalid(label, "too many tool pages")
+      seenCursors.add(nextCursor)
+      cursor = nextCursor
+    }
+    return allTools
+  }
+
+  try {
+    let tools
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await initializeSession()
+      try {
+        tools = await discoverTools()
+        break
+      } catch (err) {
+        if (err?.status === 404 && sessionID) {
+          sessionID = undefined
+          protocolVersion = undefined
+          if (attempt === 0 && !signal?.aborted) continue
+        }
+        throw err
+      }
+    }
+    const tool = toolNames.map((name) => tools.find((entry) => entry?.name === name)).find(Boolean)
+    if (!tool) {
+      throw new Error(`${label} MCP server did not publish a supported Web Search tool`)
+    }
+    const schema = isPlainObject(tool.inputSchema) ? tool.inputSchema : {}
     const args = await argumentsForSchema(schema, tool.name)
-    const { result } = await request("tools/call", { name: tool.name, arguments: args })
-    if (result.isError === true) throw new Error(`${label} MCP search tool failed`)
-    return { result, toolName: tool.name, schema, arguments: args }
+    let callReply
+    try {
+      callReply = await request("tools/call", { name: tool.name, arguments: args })
+    } catch (err) {
+      if (err?.status === 404) {
+        sessionID = undefined
+        protocolVersion = undefined
+      }
+      throw err
+    }
+    if (callReply.result.isError === true) throw new Error(`${label} MCP search tool failed`)
+    return { result: callReply.result, toolName: tool.name, schema, arguments: args }
   } catch (error) {
     throw redact(error, secrets())
   } finally {

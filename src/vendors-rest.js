@@ -1,49 +1,11 @@
 // REST search APIs from magpie-websearch's providers and search1api.
 
-import { bearer, field, firstRunes, get, post, webPage } from "./vendors.js"
+import { bearer, callJSON as call, field, firstRunes, get, post, webPage } from "./vendors.js"
 
-// failure carries the status magpie reads: a refusal rests that key.
-function failure(status, message, retryAfter) {
-  const e = new Error(message)
-  e.status = status
-  if (retryAfter) e.retryAfter = retryAfter
-  return e
-}
-
-function words(json, body, status) {
-  const e = field(json, "error")
-  const m =
-    field(e, "message") ?? field(json, "message") ?? field(json, "msg") ?? field(json, "error_msg") ?? field(json, "readableMessage") ?? (typeof e === "string" ? e : undefined)
-  if (typeof m === "string" && m.trim()) return `${status} ${m.trim()}`
-  const t = String(body ?? "").replace(/\s+/g, " ").trim().slice(0, 200)
-  return t ? `${status} ${t}` : String(status)
-}
-
-function said(code, json) {
-  const m = field(json, "message") ?? field(json, "msg") ?? field(json, "error_msg") ?? field(json, "readableMessage")
-  const c = String(code ?? "").trim().slice(0, 80)
-  const w = typeof m === "string" ? m.trim().slice(0, 200) : ""
-  return c ? (w ? `${c}: ${w}` : c) : w || "it said no"
-}
-
-async function call(fetchImpl, { url, init }, signal, { fixed = {}, hide = false } = {}) {
-  const res = await fetchImpl(url, { ...init, signal, redirect: "manual" })
-  if (res.status >= 300 && res.status < 400) {
-    throw new Error(`${res.status}: it sends the search on to another address, which isn't given its key; set that address instead`)
-  }
-  const retryAfter = res.headers?.get?.("retry-after") ?? ""
-  const body = await res.text()
-  let json
-  try {
-    json = JSON.parse(body)
-  } catch {}
-  if (res.status >= 300) {
-    const told = fixed[res.status] ?? (hide ? `${res.status}: it turned the search away` : words(json, body, res.status))
-    throw failure(res.status, told, retryAfter)
-  }
-  if (json === undefined) throw new Error("unexpected reply: not JSON")
-  if (!json || typeof json !== "object" || Array.isArray(json)) throw new Error("unexpected reply: not an object")
-  return json
+function upstreamError(vendor, code) {
+  const c = code === null || code === undefined ? "" : String(code).trim()
+  if (/^-?\d{1,12}$/.test(c)) return new Error(`${vendor}: upstream error (code ${c})`)
+  return new Error(`${vendor}: upstream error`)
 }
 
 function rows(list, what) {
@@ -58,7 +20,7 @@ const moonshotAt = (name, site) => ({
   async execute({ base, key, query, n, signal, fetchImpl }) {
     const json = await call(fetchImpl, post(`${base}/v1/tools/search`, { text_query: query, limit: n }, bearer(key)), signal)
     const hits = field(json, "search_results")
-    if (hits == null) return []
+    if (hits === null || hits === undefined) return []
     return rows(hits, "search_results").map((h) => webPage(field(h, "title"), field(h, "url"), field(h, "snippet"), field(h, "date"))).filter(Boolean)
   },
 })
@@ -76,7 +38,7 @@ const zhipuAt = (name, site, china) => ({
     }
     const json = await call(fetchImpl, post(`${base}/api/paas/v4/web_search`, body, bearer(key)), signal)
     const code = field(json, "code")
-    if (code != null && ![0, "0", 200, "200"].includes(code)) throw new Error(`${name.toLowerCase()}: ${said(code, json)}`)
+    if (code !== null && code !== undefined && ![0, "0", 200, "200"].includes(code)) throw upstreamError(name.toLowerCase(), code)
     return rows(field(json, "search_result"), "search_result")
       .map((h) => webPage(field(h, "title"), field(h, "link"), field(h, "content"), field(h, "publish_date")))
       .filter(Boolean)
@@ -90,12 +52,12 @@ export const REST = {
     paths: ["/v1/search"],
     keyOptional: true, // it answers without a key, at a smaller allowance
     async execute({ base, key, query, n, signal, fetchImpl }) {
-      const json = await call(fetchImpl, post(`${base}/v1/search`, { query, max_results: n, format: "markdown" }, bearer(key)), signal, {
+      const json = await call(fetchImpl, post(`${base}/v1/search`, { query, max_results: Math.min(n, 10), format: "markdown" }, bearer(key)), signal, {
         fixed: { 402: "402: its quota is used up; add a new key or wait for it to reset" },
       })
       const code = field(json, "code")
       if (code === undefined) throw new Error("unexpected reply: no code in it")
-      if (Number(code) !== 0) throw new Error(`anysearch: ${said(code, json)}`)
+      if (Number(code) !== 0) throw upstreamError("anysearch", code)
       return rows(field(field(json, "data"), "results"), "data.results")
         .map((h) => webPage(field(h, "title"), field(h, "url"), field(h, "content") ?? field(h, "snippet")))
         .filter(Boolean)
@@ -108,11 +70,11 @@ export const REST = {
     async execute({ base, key, query, n, signal, fetchImpl }) {
       const json = await call(fetchImpl, post(`${base}/v1/web-search`, { query, count: n, summary: false }, bearer(key)), signal)
       const code = field(json, "code")
-      if (code !== undefined && Number(code) !== 200) throw new Error(`bocha: ${said(code, json)}`)
+      if (code !== undefined && Number(code) !== 200) throw upstreamError("bocha", code)
       const data = field(json, "data")
       if (!data || typeof data !== "object" || Array.isArray(data)) throw new Error("unexpected reply: no data in it")
       const web = field(data, "webPages")
-      if (web == null) return []
+      if (web === null || web === undefined) return []
       return rows(field(web, "value"), "webPages.value")
         .map((h) => webPage(field(h, "name"), field(h, "url"), field(h, "snippet"), field(h, "datePublished") ?? field(h, "dateLastCrawled")))
         .filter(Boolean)
@@ -127,7 +89,7 @@ export const REST = {
       const code = field(json, "code")
       const state = field(json, "status")
       if ((code !== undefined && Number(code) !== 200) || (state !== undefined && Number(state) !== 20000)) {
-        throw new Error(`jina: ${said(state !== undefined && Number(state) !== 20000 ? state : code, json)}`)
+        throw upstreamError("jina", state !== undefined && Number(state) !== 20000 ? state : code)
       }
       return rows(field(json, "data"), "data")
         .map((h) => webPage(field(h, "title"), field(h, "url"), field(h, "description"), field(h, "publishedTime")))
@@ -141,11 +103,11 @@ export const REST = {
     async execute({ base, key, query, n, signal, fetchImpl }) {
       const json = await call(fetchImpl, post(`${base}/api/v1/search`, { query, workflow: "search", limit: n }, bearer(key)), signal)
       const error = field(json, "error")
-      if (error != null) throw new Error(`kagi: ${String(typeof error === "string" ? error : JSON.stringify(error)).slice(0, 200)}`)
+      if (error !== null && error !== undefined) throw upstreamError("kagi")
       const data = field(json, "data")
       if (!data || typeof data !== "object" || Array.isArray(data)) throw new Error("unexpected reply: no data in it")
       const hits = field(data, "search")
-      if (hits == null) return []
+      if (hits === null || hits === undefined) return []
       return rows(hits, "data.search").map((h) => webPage(field(h, "title"), field(h, "url"), field(h, "snippet"), field(h, "time"))).filter(Boolean)
     },
   },
@@ -183,7 +145,7 @@ export const REST = {
     async execute({ base, key, query, n, signal, fetchImpl }) {
       const json = await call(fetchImpl, post(`${base}/api/v1/search`, { q: query, scope: "webpage", size: n, concise: true }, bearer(key)), signal)
       const hits = field(json, "webpages") ?? field(json, "results") ?? field(json, "papers") ?? field(json, "documents") ?? field(json, "data")
-      if (hits == null) return []
+      if (hits === null || hits === undefined) return []
       return rows(hits, "webpages")
         .map((h) => webPage(field(h, "title"), field(h, "link") ?? field(h, "url"), field(h, "snippet") ?? field(h, "content"), field(h, "date")))
         .filter(Boolean)
@@ -196,7 +158,7 @@ export const REST = {
     base: "https://ollama.com",
     paths: ["/api/web_search"],
     async execute({ base, key, query, n, signal, fetchImpl }) {
-      const json = await call(fetchImpl, post(`${base}/api/web_search`, { query, max_results: n }, bearer(key)), signal)
+      const json = await call(fetchImpl, post(`${base}/api/web_search`, { query, max_results: Math.min(n, 10) }, bearer(key)), signal)
       return rows(field(json, "results"), "results").map((h) => webPage(field(h, "title"), field(h, "url"), field(h, "content"))).filter(Boolean)
     },
   },
@@ -218,9 +180,9 @@ export const REST = {
     async execute({ base, key, query, n, signal, fetchImpl }) {
       const json = await call(fetchImpl, post(`${base}/v1/search`, { query, count: n }, bearer(key)), signal)
       const code = field(json, "error_code")
-      if (code !== undefined && Number(code) !== 200) throw new Error(`querit: ${said(code, json)}`)
+      if (code !== undefined && Number(code) !== 200) throw upstreamError("querit", code)
       const hits = field(field(json, "results"), "result")
-      if (hits == null) return []
+      if (hits === null || hits === undefined) return []
       return rows(hits, "results.result")
         .map((h) => {
           const sentence = field(h, "sentence")
@@ -241,7 +203,7 @@ export const REST = {
       if (state === "Error") throw new Error("serpapi couldn't run the search")
       if (state === "Processing" || state === "Queued") throw new Error(`serpapi is still ${String(state).toLowerCase()} the search`)
       const hits = field(json, "organic_results")
-      if (hits == null) return []
+      if (hits === null || hits === undefined) return []
       return rows(hits, "organic_results").map((h) => webPage(field(h, "title"), field(h, "link"), field(h, "snippet"), field(h, "date"))).filter(Boolean)
     },
   },
@@ -252,9 +214,9 @@ export const REST = {
     async execute({ base, key, query, n, signal, fetchImpl }) {
       const json = await call(fetchImpl, post(`${base}/search`, { q: query, num: n }, { "X-API-KEY": key }), signal)
       const word = field(json, "message")
-      if (word != null || field(json, "error") != null) throw new Error(`serper: ${String(word ?? JSON.stringify(field(json, "error"))).slice(0, 200)}`)
+      if (word !== null && word !== undefined || field(json, "error") !== null && field(json, "error") !== undefined) throw upstreamError("serper")
       const hits = field(json, "organic")
-      if (hits == null) return []
+      if (hits === null || hits === undefined) return []
       return rows(hits, "organic").map((h) => webPage(field(h, "title"), field(h, "link"), field(h, "snippet"), field(h, "date"))).filter(Boolean)
     },
   },
@@ -277,8 +239,7 @@ export const REST = {
     paths: ["/search"],
     async execute({ base, key, query, n, signal, fetchImpl }) {
       const asked = { query: String(query ?? "").trim(), search_service: "google", max_results: Math.min(Math.max(Math.trunc(n) || 1, 1), 50), crawl_results: 0 }
-      // its refusal body can repeat the key: only the status is said
-      const json = await call(fetchImpl, post(`${base}/search`, asked, bearer(key)), signal, { hide: true })
+      const json = await call(fetchImpl, post(`${base}/search`, asked, bearer(key)), signal)
       return rows(field(json, "results"), "results")
         .map((h) => webPage(field(h, "title"), field(h, "link"), field(h, "snippet"), field(h, "published_date")))
         .filter(Boolean)
