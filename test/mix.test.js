@@ -441,4 +441,51 @@ describe("redaction and abort preservation", () => {
       expect(JSON.stringify(logs[0])).not.toContain(query)
     }
   })
+
+  test("a custom gateway address never reaches the log or the final error when the network call fails", async () => {
+    const gateway = "https://gw.internal.example:8443/v1"
+    const key = "sk-gateway-leak-secret-1234"
+    const query = "gateway leak audit"
+    const throwWithUrl = async (url) => {
+      throw new Error(`fetch failed ${url}`)
+    }
+    for (const vendor of ["brave", "exa"]) {
+      resetState()
+      const source = S(vendor, [key], gateway)
+      const direct = await askSource(source, query, 3, undefined, throwWithUrl).catch((e) => e)
+      expect(direct.message).toBe("request failed")
+      expect(direct.message).not.toContain("gw.internal.example")
+      expect(direct.message).not.toContain(key)
+      const logs = []
+      const mixed = await mixSearch({ query, count: 3, sources: [source], fetchImpl: throwWithUrl, log: (entry) => logs.push(entry) }).catch((e) => e)
+      expect(mixed.message).toBe(`${vendor}: request failed`)
+      expect(JSON.stringify(logs)).not.toContain("gw.internal.example")
+      expect(JSON.stringify(logs)).not.toContain(key)
+    }
+    resetState()
+    const brave = S("brave", [key], gateway)
+    const readFails = async () => ({
+      status: 500,
+      headers: { get: () => null },
+      text: async () => {
+        throw new Error(`read failed ${gateway}/res/v1/web/search?q=${encodeURIComponent(query)}`)
+      },
+    })
+    const readErr = await askSource(brave, query, 3, undefined, readFails).catch((e) => e)
+    expect(readErr.message).toBe("request failed")
+    expect(readErr.message).not.toContain("gw.internal.example")
+    const badShape = async () => new Response(JSON.stringify({ results: "nope" }), { status: 200 })
+    const shapeErr = await askSource(S("you", [key], gateway), query, 3, undefined, badShape).catch((e) => e)
+    expect(shapeErr.message).toBe("unexpected reply: no results in it")
+    expect(shapeErr.message).not.toContain("gw.internal.example")
+    resetState()
+    const refusalEcho = async () => new Response(JSON.stringify({ message: `denied via ${gateway} key=${key}` }), { status: 401 })
+    const refused = await askSource(S("brave", [key], gateway), query, 3, undefined, refusalEcho).catch((e) => e)
+    expect(refused.message).not.toContain("gw.internal.example")
+    expect(refused.message).not.toContain(key)
+    resetState()
+    const refusedEx = await askSource(S("exa", [key], gateway), query, 3, undefined, refusalEcho).catch((e) => e)
+    expect(refusedEx.message).not.toContain("gw.internal.example")
+    expect(refusedEx.message).not.toContain(key)
+  })
 })

@@ -120,6 +120,20 @@ function unsay(s, key) {
   return key ? replaceAllForms(String(s), String(key), mask(key)) : String(s)
 }
 
+// gatewayBlind drops a custom gateway's host from text that is about to be
+// said or logged: runtime fetch errors often carry the full request URL, and
+// a self-hosted address is the operator's fingerprint, not an error reason.
+function gatewayBlind(s, source) {
+  let out = String(s)
+  if (!source?.url) return out
+  let host = ""
+  try {
+    host = new URL(source.url).host
+  } catch {}
+  if (host) out = out.split(host).join("[gateway]")
+  return out
+}
+
 function recordRest(source, key, status, rawRetryAfter, now) {
   const retryAfter = validRetryAfter(rawRetryAfter)
   const t = now()
@@ -128,21 +142,21 @@ function recordRest(source, key, status, rawRetryAfter, now) {
   return { retryAfter, why: r.why }
 }
 
-function scrubBody(text, query, key) {
+function scrubBody(text, query, key, source) {
   let out = unsay(text, key)
   for (const q of queryVariants(query)) {
     if (q.length >= 3) out = replaceAllForms(out, q, "…")
   }
-  return out
+  return gatewayBlind(out, source)
 }
 
-function errorWords(body, status, query = "", key = "") {
+function errorWords(body, status, query = "", key = "", source) {
   try {
     const j = JSON.parse(body)
     const m = field(field(j, "error"), "message") ?? field(j, "message") ?? field(field(j, "detail"), "error") ?? field(j, "detail") ?? field(j, "error")
-    if (typeof m === "string" && m.trim()) return `${status} ${scrubBody(m.trim(), query, key).slice(0, 200)}`
+    if (typeof m === "string" && m.trim()) return `${status} ${scrubBody(m.trim(), query, key, source).slice(0, 200)}`
   } catch {}
-  const t = scrubBody(String(body ?? "").replace(/\s+/g, " ").trim(), query, key).slice(0, 200)
+  const t = scrubBody(String(body ?? "").replace(/\s+/g, " ").trim(), query, key, source).slice(0, 200)
   return t ? `${status} ${t}` : String(status)
 }
 
@@ -162,9 +176,9 @@ export async function askSource(source, query, n, signal, fetchImpl = fetch, now
     let res
     try {
       res = await fetchImpl(url, { ...init, signal, redirect: "manual" })
-    } catch (e) {
+    } catch {
       if (signal?.aborted) throw new Error("no answer in time")
-      throw new Error(unsay(e?.message ?? e, key))
+      throw new Error("request failed")
     }
     let body
     try {
@@ -174,7 +188,7 @@ export async function askSource(source, query, n, signal, fetchImpl = fetch, now
         if (REFUSALS.has(res.status)) recordRest(source, key, res.status, res.headers?.get?.("retry-after"), now)
         throw new Error("no answer in time")
       }
-      throw new Error(unsay(e?.message ?? e, key))
+      throw new Error("request failed")
     }
     if (res.status >= 300 && res.status < 400) {
       throw new Error(`${res.status}: it sends the search on to another address, which isn't given its key; set that address instead`)
@@ -190,8 +204,8 @@ export async function askSource(source, query, n, signal, fetchImpl = fetch, now
     if (status >= 300) {
       const words = !msg && json !== undefined && v.errorWords ? v.errorWords(json) : null
       if (words) msg = `${status} ${words}`
-      if (!msg) msg = errorWords(body, status, query, key)
-      else msg = scrubBody(msg, query, key)
+      if (!msg) msg = errorWords(body, status, query, key, source)
+      else msg = scrubBody(msg, query, key, source)
       if (!REFUSALS.has(status)) throw new Error(msg)
       const { retryAfter, why } = recordRest(source, key, status, res.headers?.get?.("retry-after"), now)
       last = new Refused(status, `${msg} (${why})`, retryAfter)
@@ -204,7 +218,7 @@ export async function askSource(source, query, n, signal, fetchImpl = fetch, now
     try {
       pages = v.pages(json)
     } catch (e) {
-      throw new Error(`unexpected reply: ${e?.message ?? e}`)
+      throw new Error(`unexpected reply: ${gatewayBlind(e?.message ?? e, source)}`)
     }
     return pages.slice(0, n)
   }
@@ -223,7 +237,7 @@ async function askedByHook(source, keys, query, n, signal, fetchImpl, now) {
     } catch (e) {
       const status = Number(e?.status)
       if (REFUSALS.has(status)) {
-        const msg = unsay(e?.message ?? e, key)
+        const msg = gatewayBlind(unsay(e?.message ?? e, key), source)
         const { retryAfter, why } = recordRest(source, key, status, e?.retryAfter, now)
         last = new Refused(status, `${msg} (${why})`, retryAfter)
         if (signal?.aborted) throw new Error("no answer in time")
