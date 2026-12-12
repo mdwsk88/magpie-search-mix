@@ -15,7 +15,8 @@
 // status, so magpie doesn't rest the key field it came from.
 
 import { createHash } from "node:crypto"
-import { VENDORS, baseOf, field, firstRunes, validRetryAfter } from "./vendors.js"
+import { discard, readText } from "./reply.js"
+import { VENDORS, baseOf, firstRunes, statusReason, validRetryAfter } from "./vendors.js"
 
 export const COUNT_DEFAULT = 6
 export const COUNT_MOST = 20
@@ -142,22 +143,26 @@ function recordRest(source, key, status, rawRetryAfter, now) {
   return { retryAfter, why: r.why }
 }
 
-function scrubBody(text, query, key, source) {
-  let out = unsay(text, key)
-  for (const q of queryVariants(query)) {
-    if (q.length >= 3) out = replaceAllForms(out, q, "…")
+// Only Volcengine and WSA can override an HTTP error with a business status.
+// An unreadable error body leaves the HTTP status and Retry-After authoritative.
+async function legacyJSON(v, res, signal) {
+  const ok = res.status >= 200 && res.status < 300
+  if (!ok && !v.inBodyError) {
+    discard(res)
+    return
   }
-  return gatewayBlind(out, source)
-}
-
-function errorWords(body, status, query = "", key = "", source) {
+  let body
   try {
-    const j = JSON.parse(body)
-    const m = field(field(j, "error"), "message") ?? field(j, "message") ?? field(field(j, "detail"), "error") ?? field(j, "detail") ?? field(j, "error")
-    if (typeof m === "string" && m.trim()) return `${status} ${scrubBody(m.trim(), query, key, source).slice(0, 200)}`
-  } catch {}
-  const t = scrubBody(String(body ?? "").replace(/\s+/g, " ").trim(), query, key, source).slice(0, 200)
-  return t ? `${status} ${t}` : String(status)
+    body = await readText(res, signal)
+  } catch (e) {
+    if (ok) throw e
+    return
+  }
+  try {
+    return JSON.parse(body)
+  } catch {
+    if (ok) throw new Error("unexpected reply: not JSON")
+  }
 }
 
 // askSource asks a source with its keys in turn until one is taken: a key
@@ -180,40 +185,26 @@ export async function askSource(source, query, n, signal, fetchImpl = fetch, now
       if (signal?.aborted) throw new Error("no answer in time")
       throw new Error("request failed")
     }
-    let body
-    try {
-      body = await res.text()
-    } catch (e) {
-      if (signal?.aborted) {
-        if (REFUSALS.has(res.status)) recordRest(source, key, res.status, res.headers?.get?.("retry-after"), now)
-        throw new Error("no answer in time")
-      }
-      throw new Error("request failed")
-    }
     if (res.status >= 300 && res.status < 400) {
+      discard(res)
       throw new Error(`${res.status}: it sends the search on to another address, which isn't given its key; set that address instead`)
     }
-    let json
-    try {
-      json = JSON.parse(body)
-    } catch {}
-    let status = res.status
-    let msg = ""
-    const inBody = json !== undefined && v.inBodyError ? v.inBodyError(json, status) : null
-    if (inBody) ({ status, msg } = inBody)
-    if (status >= 300) {
-      const words = !msg && json !== undefined && v.errorWords ? v.errorWords(json) : null
-      if (words) msg = `${status} ${words}`
-      if (!msg) msg = errorWords(body, status, query, key, source)
-      else msg = scrubBody(msg, query, key, source)
-      if (!REFUSALS.has(status)) throw new Error(msg)
+    const json = await legacyJSON(v, res, signal)
+    const error = v.inBodyError?.(json, res.status)
+    const status = error?.status ?? res.status
+    if (REFUSALS.has(status)) {
       const { retryAfter, why } = recordRest(source, key, status, res.headers?.get?.("retry-after"), now)
-      last = new Refused(status, `${msg} (${why})`, retryAfter)
       if (signal?.aborted) throw new Error("no answer in time")
+      const hint = error?.code || v.refusalHint?.(status, Boolean(key))
+      last = new Refused(status, `${status}${hint ? `: ${hint}` : ""} (${why})`, retryAfter)
       continue
     }
+    if (signal?.aborted) throw new Error("no answer in time")
+    if (status < 200 || status >= 300) {
+      const reason = statusReason(status)
+      throw new Error(error?.code ? `${error.code} (${reason})` : reason)
+    }
     rests.delete(keyID(source, key))
-    if (json === undefined) throw new Error("unexpected reply: not JSON")
     let pages
     try {
       pages = v.pages(json)
@@ -323,10 +314,7 @@ function queryVariants(query) {
 }
 
 // hide keeps the query (including truncated/normalized/encoded forms) and keys out of what is said and logged.
-// Single- and two-character queries are hidden whole (no length gate): the cost,
-// accepted on purpose, is that such a letter is folded wherever it appears in the
-// message; scrubBody keeps its >=3 gate only so a direct askSource caller still
-// reads error codes like RequestLimitExceeded intact.
+// Keep the short-query fallback even though it can obscure a letter in a local reason.
 function hide(text, query, keys) {
   let s = String(text ?? "")
   for (const k of keys) if (k) s = replaceAllForms(s, String(k), mask(k))

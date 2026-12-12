@@ -453,6 +453,29 @@ describe("the four in the list", () => {
 })
 
 describe("MCP negotiation, pagination, session recovery, and abort on cleanup", () => {
+  const sequence = ["initialize", "notifications/initialized", "tools/list", "tools/call"]
+  for (const step of ["initialize", "tools/list", "tools/call"]) {
+    test(`oversized ${step} stops the session and cleans up once without replay`, async () => {
+      const handlers = {
+        ...handshake({ sid: "demo-session", tools: [searchTool()] }),
+        "tools/call": (body) => rpc(body.id, { structuredContent: { results: [] } }),
+      }
+      const original = handlers[step]
+      handlers[step] = (body) => {
+        const res = original(body)
+        res.headers.set("content-length", String(10 * 1024 * 1024 + 1))
+        return res
+      }
+      const f = session(handlers)
+      const err = await askSource(src("zai-coding", ["demo-first", "demo-second"]), "q", 6, undefined, f).catch((e) => e)
+      expect(err.message).toContain("payload exceeds 10485760 bytes")
+      expect(err.status).toBeUndefined()
+      expect(f.asked.map((r) => r.body?.method ?? r.method)).toEqual([...sequence.slice(0, sequence.indexOf(step) + 1), "DELETE"])
+      expect(f.asked.at(-1).headers["Mcp-Session-Id"]).toBe("demo-session")
+      expect(f.asked.at(-1).headers["MCP-Protocol-Version"]).toBe(step === "initialize" ? undefined : "2025-06-18")
+    })
+  }
+
   test("unsupported protocol version stops before notifications/initialized and cleans up the session", async () => {
     const f = session({
       ...handshake({ sid: "sess-bad-ver", protocol: "2024-01-01", capabilities: { tools: {} }, tools: [searchTool()] }),

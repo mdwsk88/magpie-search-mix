@@ -4,18 +4,20 @@
 // behaves as that API does in magpie.
 //
 // A vendor is { name, base, paths, keyOptional?, needsURL?, request, pages,
-// inBodyError? }, or { name, base, paths, keyOptional?, execute } when the API
+// inBodyError?, refusalHint? }, or { name, base, paths, keyOptional?, execute } when the API
 // makes its own request (vendors-rest.js, vendors-mcp.js):
 //   request({ base, key, query, n, url }) → { url, init }  the HTTP request
 //   pages(json) → [{ title, url, text, age }]              its pages, in order
-//   inBodyError(json, status) → { status, msg } | null     an error some APIs
-//                                                          send with a 200
+//   inBodyError(json, status) → { status, code } | null    a known code or an empty string
+//   refusalHint(status, keyed) → string                    a local explanation
 // Adding a search API is adding an entry here, with tests in test/vendors.test.js.
 
+import { discard, readText } from "./reply.js"
 import { REST } from "./vendors-rest.js"
 import { MCP } from "./vendors-mcp.js"
 
-export const VERSION = "0.3.0"
+export { discard }
+export const VERSION = "0.3.1"
 export const USER_AGENT = `magpie-search-mix/${VERSION} (+https://github.com/mdwsk88/magpie-search-mix)`
 
 // the most of a page's text passed on; magpie cuts it again to its own limit
@@ -80,13 +82,6 @@ export function failure(status, message, retryAfter) {
   return e
 }
 
-export function discard(res) {
-  try {
-    const p = res?.body?.cancel?.()
-    if (p && typeof p.catch === "function") p.catch(() => {})
-  } catch {}
-}
-
 // callJSON sends a JSON HTTP request without following redirects or echoing upstream error bodies.
 export async function callJSON(fetchImpl, { url, init }, signal, { fixed = {} } = {}) {
   let res
@@ -105,13 +100,7 @@ export async function callJSON(fetchImpl, { url, init }, signal, { fixed = {} } 
     discard(res)
     throw failure(res.status, fixed[res.status] ?? statusReason(res.status), retryAfter)
   }
-  let body
-  try {
-    body = await res.text()
-  } catch {
-    if (signal?.aborted) throw new Error("no answer in time")
-    throw new Error("request failed")
-  }
+  const body = await readText(res, signal)
   let json
   try {
     json = JSON.parse(body)
@@ -234,38 +223,46 @@ function wsaPages(j) {
 
 // ---- errors sent with a 200 ---------------------------------------------------
 
-// Doubao Search's error is in ResponseMetadata.Error, read by its code: a key
-// it turns away (403), no credit or plan (402), rate limited (429)
+// The code can change the HTTP status for key rotation. Only known codes may
+// appear in diagnostics, never Message, an arbitrary suffix or an unknown code.
+const VOLC_STATUS = new Map([
+  [10401, 403], [10403, 403], [10409, 403],
+  [10406, 402], [10408, 402], [10410, 402], [10412, 402],
+  [700429, 429],
+])
+
 function volcError(j, status) {
   const e = field(field(j, "ResponseMetadata"), "Error")
   if (!e || typeof e !== "object") return null
-  let code = Number(field(e, "CodeN")) || 0
-  if (!code) code = parseInt(str(field(e, "Code")), 10) || 0
-  const msg = `${code} ${str(field(e, "Message"))}`.trim()
-  if ([10401, 10403, 10409].includes(code)) return { status: 403, msg }
-  if ([10406, 10408, 10410, 10412].includes(code)) return { status: 402, msg }
-  if (code === 700429) return { status: 429, msg }
-  return { status: status < 300 ? 502 : status, msg }
+  const numeric = field(e, "CodeN")
+  const fallback = field(e, "Code")
+  let code = typeof numeric === "number" || typeof numeric === "string" ? Number(numeric) : 0
+  if (!code && (typeof fallback === "number" || typeof fallback === "string")) code = parseInt(fallback, 10)
+  const mapped = VOLC_STATUS.get(code)
+  return {
+    status: mapped ?? (status < 300 ? 502 : status),
+    code: mapped || code === 10400 || code === 10500 ? String(code) : "",
+  }
 }
 
-// Tencent Cloud answers 200 whenever it handled the request, its error in
-// Response.Error {Code, Message}, read by the code before its first dot
+// Tencent classifies by the part before the first dot. Only display a full
+// dotted code when the entire value is known.
+const WSA_STATUS = new Map([
+  ["AuthFailure", 403], ["UnauthorizedOperation", 403], ["ResourceNotFound", 403],
+  ["ResourceUnavailable", 402], ["LimitExceeded", 402], ["ResourceInsufficient", 402],
+  ["RequestLimitExceeded", 429],
+])
+const WSA_CODES = new Set(["AuthFailure.SignatureFailure", "RequestLimitExceeded.UinLimitExceeded", "InvalidParameter", "InternalError"])
+
 function wsaError(j, status) {
-  const e = field(field(j, "Response"), "Error")
-  const code = str(field(e, "Code"))
-  if (!code) return null
-  const msg = `${code} ${str(field(e, "Message"))}`.trim()
-  const head = code.split(".")[0]
-  if (["AuthFailure", "UnauthorizedOperation", "ResourceNotFound"].includes(head)) return { status: 403, msg }
-  if (["ResourceUnavailable", "LimitExceeded", "ResourceInsufficient"].includes(head)) return { status: 402, msg }
-  if (head === "RequestLimitExceeded") return { status: 429, msg }
-  return { status: status < 300 ? 502 : status, msg }
-}
-
-// You.com's error is a code ("payment_required"), its words in message
-function youError(j) {
-  const m = str(field(j, "message"))
-  return m || null
+  const raw = field(field(field(j, "Response"), "Error"), "Code")
+  if (raw === null || raw === undefined || raw === "") return null
+  const head = typeof raw === "string" ? raw.split(".", 1)[0] : ""
+  const mapped = WSA_STATUS.get(head)
+  return {
+    status: mapped ?? (status < 300 ? 502 : status),
+    code: WSA_CODES.has(raw) ? raw : mapped ? head : "",
+  }
 }
 
 // ---- asking -------------------------------------------------------------------
@@ -309,6 +306,7 @@ export const VENDORS = {
     name: "Exa",
     base: "https://api.exa.ai",
     paths: ["/search"],
+    refusalHint: (status) => status === 401 ? "bad key" : "",
     request: ({ base, key, query, n }) =>
       post(`${base}/search`, { query, numResults: n, contents: { text: { maxCharacters: PAGE_TEXT } } }, key ? { "X-API-Key": key } : {}),
     pages: (j) => generic(field(j, "results")),
@@ -331,7 +329,7 @@ export const VENDORS = {
     request: ({ base, key, query, n, url }) =>
       key ? post(`${base}/v1/search`, { query, count: n }, { "X-API-Key": key }) : get(url ? `${base}/v1/agents/search` : YOU_FREE, { query, count: n }),
     pages: youPages,
-    errorWords: youError,
+    refusalHint: (status, keyed) => status === 402 && !keyed ? "Free searches used up for today" : "",
   },
   deepseek: {
     name: "DeepSeek",

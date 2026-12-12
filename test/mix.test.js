@@ -379,34 +379,34 @@ describe("redaction and abort preservation", () => {
   })
 
   test("askSource preserves 429 and Retry-After when aborted while reading body, without trying next key", async () => {
-    const keys = ["ds-first-1111", "ds-second-2222"]
-    const source = S("deepseek", keys)
+    // Volcengine still needs to check a 429 body for a business status.
+    const keys = ["vc-first-1111", "vc-second-2222"]
+    const source = S("volcengine", keys)
     const controller = new AbortController()
     const clock = 3_000_000
     let calls = 0
+    let cancelled = false
     const f = async () => {
       calls++
-      return {
-        status: 429,
-        headers: new Headers({ "retry-after": "120" }),
-        async text() {
+      const body = new ReadableStream({
+        pull(c) {
           controller.abort()
-          throw new Error("aborted while reading body")
+          if (!cancelled) c.error(new Error("aborted while reading body"))
         },
-      }
+        cancel() { cancelled = true },
+      }, { highWaterMark: 0 })
+      return new Response(body, { status: 429, headers: { "retry-after": "120" } })
     }
     const err = await askSource(source, "latest go", 6, controller.signal, f, () => clock).catch((e) => e)
     expect(err.message).toBe("no answer in time")
     expect(calls).toBe(1)
+    expect(cancelled).toBe(true)
     expect(keysInTurn(source, clock + 119_000)).toEqual([keys[1]])
     expect(keysInTurn(source, clock + 120_000).sort()).toEqual([...keys].sort())
   })
 
-  // 1-2 character queries get no length gate in hide(): the log and the final
-  // error hide them whole, encoding included. A single-character query also
-  // folds that letter everywhere in the message (known, disclosed trade-off:
-  // scrubBody's >=3 gate would keep "Re…uestLimitExceeded"-style error codes
-  // readable only by letting short queries through in askSource).
+  // hide() still covers short queries in logs and combined errors, even
+  // when the same letters appear inside a locally generated diagnostic.
   test("mixSearch hides a single-character query from logs and final error on legacy sources (accepted collateral: the message loses that letter everywhere)", async () => {
     const logs = []
     const f = async () => new Response(JSON.stringify({ message: "a is not a query" }), { status: 500 })
@@ -464,13 +464,12 @@ describe("redaction and abort preservation", () => {
     }
     resetState()
     const brave = S("brave", [key], gateway)
-    const readFails = async () => ({
-      status: 500,
-      headers: { get: () => null },
-      text: async () => {
-        throw new Error(`read failed ${gateway}/res/v1/web/search?q=${encodeURIComponent(query)}`)
+    // Brave now discards HTTP errors unread. A 200 still consumes the stream.
+    const readFails = async () => new Response(new ReadableStream({
+      start(c) {
+        c.error(new Error(`read failed ${gateway}/res/v1/web/search?q=${encodeURIComponent(query)}`))
       },
-    })
+    }))
     const readErr = await askSource(brave, query, 3, undefined, readFails).catch((e) => e)
     expect(readErr.message).toBe("request failed")
     expect(readErr.message).not.toContain("gw.internal.example")
