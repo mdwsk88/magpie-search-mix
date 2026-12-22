@@ -17,7 +17,7 @@ import { REST } from "./vendors-rest.js"
 import { MCP } from "./vendors-mcp.js"
 
 export { discard }
-export const VERSION = "0.3.1"
+export const VERSION = "0.3.2"
 export const USER_AGENT = `magpie-search-mix/${VERSION} (+https://github.com/mdwsk88/magpie-search-mix)`
 
 // the most of a page's text passed on; magpie cuts it again to its own limit
