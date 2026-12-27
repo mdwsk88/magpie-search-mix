@@ -206,6 +206,26 @@ describe("a mixed search", () => {
     expect(await mixSearch({ query: "q", count: 6, sources: [D, Y, T], fetchImpl: f })).toEqual([])
   })
 
+  for (const status of [401, 402, 403, 429]) {
+    test(`a normal empty reply and a ${status} give a plain error and rest only the refused key`, async () => {
+      const f = fakeFetch({
+        deepseek: ok(deepseekReply([])),
+        tavily: new Response("SyntheticPrivateBody", { status }),
+      })
+      const opts = { query: "SyntheticProbe", sources: [D, T], width: 1, fetchImpl: f }
+      const err = await mixSearch(opts).catch((e) => e)
+      expect(err).toBeInstanceOf(Error)
+      expect(err.status).toBeUndefined()
+      expect(err.message).toContain("deepseek: found nothing")
+      expect(err.message).toContain(`tavily: ${status}`)
+      expect(err.message).not.toContain("Synthetic")
+      expect(keysInTurn(D)).toEqual(D.keys)
+      expect(keysInTurn(T)).toEqual([])
+      await expect(mixSearch(opts)).rejects.toThrow("every key is resting")
+      expect(f.calls.map((c) => c.v)).toEqual(["deepseek", "tavily", "deepseek"])
+    })
+  }
+
   test("each source is asked for the count magpie gives, 6 when none, at most 20", async () => {
     expect([countOf(undefined), countOf(0), countOf("8"), countOf(50)]).toEqual([6, 6, 8, 20])
     const f = fakeFetch({ deepseek: ok(deepseekReply(urls("d", 12))), you: ok(youReply(urls("y", 12))) })
@@ -257,6 +277,21 @@ describe("order", () => {
 })
 
 describe("redaction and abort preservation", () => {
+  test("even a numeric error code matching a key hides both ends in errors and logs", async () => {
+    const key = "824675359138"
+    const logs = []
+    const fetchImpl = async () => ok(JSON.stringify({ code: key }))
+    const source = S("anysearch", [key])
+    const err = await mixSearch({ query: "probe", sources: [source], fetchImpl, log: (e) => logs.push(e) }).catch((e) => e)
+    expect(err).toBeInstanceOf(Error)
+    expect(err.message).toContain("upstream error")
+    expect(logs).toHaveLength(1)
+    for (const text of [err.message, JSON.stringify(logs[0].asked[0].error)]) {
+      expect(text).not.toContain(key.slice(0, 4))
+      expect(text).not.toContain(key.slice(-4))
+    }
+  })
+
   test("logs and final errors never leak encoded keys, truncated/normalized queries, or session IDs", async () => {
     const serpKey = "sp+secret/key=123 456"
     const serpEnc = encodeURIComponent(serpKey)

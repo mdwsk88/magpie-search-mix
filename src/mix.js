@@ -10,9 +10,8 @@
 // order "random", shuffled anew for each search; all of the above then
 // follows the shuffled order.
 //
-// Nothing found anywhere is no pages: magpie then asks the next search API
-// in its list. Every source failing is a plain error, never one with a
-// status, so magpie doesn't rest the key field it came from.
+// All empty is no pages. No pages and any failure is a plain error without
+// a status, so magpie doesn't rest the whole key field.
 
 import { createHash } from "node:crypto"
 import { discard, readText } from "./reply.js"
@@ -20,6 +19,9 @@ import { VENDORS, baseOf, firstRunes, statusReason, validRetryAfter } from "./ve
 
 export const COUNT_DEFAULT = 6
 export const COUNT_MOST = 20
+
+// Leave room to merge and return within magpie's usual 30 s attempt.
+const SEARCH_MS = 25_000
 
 // ---- keys that rest after a refusal, as magpie rests them ----------------------
 
@@ -80,8 +82,7 @@ export class Refused extends Error {
 const REFUSALS = new Set([401, 402, 403, 429, 432, 433])
 
 export function mask(key) {
-  if (!key) return ""
-  return key.length <= 8 ? "…" : `${key.slice(0, 4)}…${key.slice(-4)}`
+  return key ? "…" : ""
 }
 
 function escapeRegExp(s) {
@@ -235,8 +236,9 @@ async function askedByHook(source, keys, query, n, signal, fetchImpl, now) {
         continue
       }
       if (signal?.aborted) throw new Error("no answer in time")
-      throw new Error(unsay(e?.message ?? e, key))
+      throw new Error(gatewayBlind(unsay(e?.message ?? e, key), source))
     }
+    if (signal?.aborted) throw new Error("no answer in time")
     rests.delete(keyID(source, key))
     if (!Array.isArray(pages)) throw new Error("unexpected reply: no pages")
     return pages.slice(0, n)
@@ -335,43 +337,105 @@ function shuffled(list, random) {
   return out
 }
 
-export async function mixSearch({ query, count, sources: listed, width = 2, order = "listed", perSourceMs = 10_000, signal, fetchImpl = fetch, now = Date.now, random = Math.random, log }) {
+// Bound the wait as well as signalling cancellation. A transport or stream
+// cleanup that ignores abort must not hold a slot or the merged result open.
+async function askBefore(source, query, n, perSourceMs, { deadline, signal: parent }, fetchImpl, now) {
+  const until = Math.min(deadline, performance.now() + perSourceMs)
+  const controller = new AbortController()
+  const { signal } = controller
+  const expired = () => signal.aborted || performance.now() >= until
+  const timeout = () => new Error("no answer in time")
+  if (parent?.aborted || expired()) throw timeout()
+
+  // Check every dispatch (including another key or MCP step) and drop late
+  // replies before they can change cooldowns. MCP session teardown has its
+  // own one-second signal and never starts a search.
+  const guardedFetch = async (url, init) => {
+    if (init.method === "DELETE") return fetchImpl(url, init)
+    if (expired()) throw timeout()
+    const res = await fetchImpl(url, init)
+    if (!expired()) return res
+    discard(res)
+    throw timeout()
+  }
+  let stop
+  const interrupted = new Promise((_, reject) => {
+    stop = () => {
+      reject(timeout())
+      controller.abort()
+    }
+  })
+  // The shared signal owns the final timeout for every slot.
+  const timer = until < deadline ? setTimeout(stop, Math.ceil(until - performance.now())) : undefined
+  parent?.addEventListener("abort", stop, { once: true })
+  try {
+    const work = askSource(source, query, n, signal, guardedFetch, now)
+    const pages = await Promise.race([work, interrupted])
+    if (expired()) throw timeout()
+    return pages
+  } finally {
+    clearTimeout(timer)
+    parent?.removeEventListener("abort", stop)
+  }
+}
+
+export async function mixSearch({
+  query, count, sources: listed, width = 2, order = "listed", perSourceMs = 10_000,
+  signal, fetchImpl = fetch, now = Date.now, random = Math.random, log, startedAt = performance.now(),
+}) {
+  const deadline = startedAt + SEARCH_MS
+  // Timer callbacks and performance.now() can disagree by a fraction of a
+  // millisecond. Once the shared timer fires, no slot can start a replacement.
+  const limit = new AbortController()
+  const budget = { deadline, signal: signal ? AbortSignal.any([signal, limit.signal]) : limit.signal }
+  const stopped = () => {
+    if (signal?.aborted) return "search cancelled"
+    if (limit.signal.aborted || performance.now() >= deadline) return "search time limit reached"
+  }
   const sources = order === "random" ? shuffled(listed, random) : listed
   const n = countOf(count)
   const started = now()
-  const queue = [...sources]
+  let next = 0
   const found = new Array(sources.length)
   const asked = []
   const allKeys = sources.flatMap((s) => s.keys)
   const slot = async () => {
-    while (queue.length && !signal?.aborted) {
-      const source = queue.shift()
+    while (next < sources.length && !stopped()) {
+      const index = next++
+      const source = sources[index]
       const t0 = now()
-      const one = AbortSignal.any([signal ?? new AbortController().signal, AbortSignal.timeout(perSourceMs)])
       try {
-        const pages = await askSource(source, query, n, one, fetchImpl, now)
+        const pages = await askBefore(source, query, n, perSourceMs, budget, fetchImpl, now)
         asked.push({ source: source.label, ms: now() - t0, pages: pages.length })
         if (pages.length) {
-          found[sources.indexOf(source)] = pages
+          found[index] = pages
           return
         }
       } catch (e) {
-        const timedOut = one.aborted && !signal?.aborted
         asked.push({
           source: source.label,
           ms: now() - t0,
-          error: hide(timedOut ? "no answer in time" : e?.message ?? e, query, allKeys),
+          error: stopped() ?? hide(e?.message ?? e, query, allKeys),
           ...(e instanceof Refused ? { status: e.status } : {}),
         })
       }
     }
   }
   const w = Math.max(1, Math.min(Math.trunc(Number(width)) || 2, sources.length))
-  await Promise.all(Array.from({ length: w }, slot))
+  const timer = setTimeout(() => limit.abort(), Math.max(0, Math.ceil(deadline - performance.now())))
+  try {
+    await Promise.all(Array.from({ length: w }, slot))
+  } finally {
+    clearTimeout(timer)
+  }
   const lists = found.filter(Boolean)
   const pages = interleave(lists, n)
   log?.({ at: new Date(started).toISOString(), count: n, width: w, ms: now() - started, asked, merged: pages.length })
   if (lists.length) return pages
-  if (!asked.some((a) => a.error)) return []
+  if (!asked.some((a) => a.error)) {
+    const reason = stopped()
+    if (reason) throw new Error(reason)
+    return []
+  }
   throw new Error(asked.map((a) => `${a.source}: ${a.error ?? "found nothing"}`).join("; "))
 }

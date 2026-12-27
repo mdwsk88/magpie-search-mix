@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="connect-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'; frame-src 'none'">
+  <title>Search Mix · 混合搜索配置</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="mast">
+    <div class="wrap bar">
+      <div class="brand">
+        <svg width="34" height="34" viewBox="0 0 40 40" fill="none" aria-hidden="true">
+          <rect width="40" height="40" rx="11" fill="#315fee"/>
+          <g stroke="white" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M9 12h3c7 0 8 16 16 16h2m-5-5 5 5-5 5" opacity=".62"/>
+            <path d="M9 28h3c7 0 8-16 16-16h2m-5-5 5 5-5 5"/>
+          </g>
+        </svg>
+        Search Mix
+      </div>
+      <div class="actions">
+        <span class="private"><i data-icon="shield"></i><span data-t="privacy"></span></span>
+        <button class="quiet" id="guide"><i data-icon="help"></i><span data-t="guide"></span></button>
+        <button class="quiet" id="language"><i data-icon="globe"></i><span data-t="switchLang"></span></button>
+      </div>
+    </div>
+  </header>
+  <main class="wrap">
+    <div class="intro bar">
+      <div>
+        <h1 data-t="title"></h1>
+        <p id="subtitle"></p>
+      </div>
+      <div class="actions">
+        <button id="clear" class="quiet"><i data-icon="erase"></i><span data-t="clear"></span></button>
+        <button id="import" class="outline"><i data-icon="import"></i><span data-t="import"></span></button>
+      </div>
+    </div>
+    <div class="workspace">
+      <div class="column">
+        <section class="card sources" aria-labelledby="source-title">
+          <div class="bar">
+            <h2 id="source-title"><i data-icon="layers"></i><span data-t="sources"></span><span id="count" class="count"></span></h2>
+            <button id="add" class="soft"><i data-icon="plus"></i><span data-t="add"></span></button>
+          </div>
+          <div id="list"></div>
+          <div id="source-note" class="note"></div>
+        </section>
+        <section class="card strategy" aria-labelledby="strategy-title">
+          <div class="bar">
+            <h2 id="strategy-title"><i data-icon="tune"></i><span data-t="strategy"></span></h2>
+            <button id="reset" class="quiet"><i data-icon="reset"></i><span data-t="reset"></span></button>
+          </div>
+          <div class="controls">
+            <div>
+              <span id="order-label" data-t="order"></span>
+              <div class="segment" role="group" aria-labelledby="order-label">
+                <button id="listed"><i data-icon="list"></i><span data-t="listed"></span></button>
+                <button id="random"><i data-icon="shuffle"></i><span data-t="random"></span></button>
+              </div>
+            </div>
+            <div>
+              <span id="width-label" data-t="width"></span>
+              <div id="width" role="group" class="stepper" aria-labelledby="width-label"></div>
+            </div>
+            <div>
+              <span id="time-label" data-t="timeout"></span>
+              <div id="perSourceSeconds" role="group" class="stepper" aria-labelledby="time-label"></div>
+            </div>
+          </div>
+          <div class="note"><i data-icon="clock"></i><span data-t="budget"></span></div>
+        </section>
+      </div>
+      <aside class="column">
+        <section class="card result" id="result" aria-labelledby="result-title">
+          <div class="bar">
+            <h2 id="result-title"><i data-icon="flow"></i><span data-t="preview"></span></h2>
+            <span class="status" role="status" id="status"></span>
+          </div>
+          <div class="diagram">
+            <div id="flow" aria-hidden="true"></div>
+            <p id="flow-label"></p>
+          </div>
+          <div class="output">
+            <div class="bar caption"><span data-t="combo"></span><span id="masked"></span></div>
+            <code id="preview" dir="ltr"></code>
+            <button id="copy" class="primary"><i data-icon="copy"></i><span data-t="copy"></span></button>
+            <button id="fix" hidden class="primary"></button>
+            <p id="copy-note" class="note" aria-live="polite"></p>
+            <details id="options">
+              <summary><span id="option-title"></span><i data-icon="down"></i></summary>
+              <div class="options-body">
+                <p data-t="optionsDestination"></p>
+                <code id="json" dir="ltr"></code>
+                <button id="copy-options" class="outline"><i data-icon="copy"></i><span data-t="copyOptions"></span></button>
+                <p id="option-note" class="note" aria-live="polite"></p>
+              </div>
+            </details>
+          </div>
+        </section>
+        <section class="apply">
+          <h3><i data-icon="book"></i><span data-t="apply"></span></h3>
+          <p data-t="destination"></p>
+          <details><summary><span data-t="replace"></span><i data-icon="down"></i></summary><p data-t="replaceSteps"></p></details>
+        </section>
+      </aside>
+    </div>
+    <div class="mobile-bar">
+      <span id="mobile-status"></span>
+      <button class="primary" id="jump"><span data-t="preview"></span><i data-icon="arrow"></i></button>
+    </div>
+  </main>
+  <dialog id="modal" aria-labelledby="modal-title">
+    <div class="bar modal-head">
+      <h2 id="modal-title"></h2>
+      <button class="square" id="close" aria-label="关闭"><i data-icon="close"></i></button>
+    </div>
+    <div id="modal-body"></div>
+    <div id="modal-actions"></div>
+  </dialog>
+  <div id="announce" aria-live="polite" class="sr"></div>
+  <noscript>请启用 JavaScript 以使用配置台。 Enable JavaScript to edit a mix.</noscript>
+  <script src="_magpie/bridge.js"></script>
+  <script src="catalog.js"></script>
+  <script src="model.js"></script>
+  <script src="strings.js"></script>
+  <script src="icons.js"></script>
+  <script src="setup.js"></script>
+</body>
+</html>
