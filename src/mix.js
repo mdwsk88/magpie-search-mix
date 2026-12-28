@@ -248,14 +248,22 @@ async function askedByHook(source, keys, query, n, signal, fetchImpl, now) {
 
 // ---- merging ------------------------------------------------------------------
 
+// TRACKING names the parts of a ?query that say where a link was clicked, not
+// which page it opens: campaigns (utm_*) and the click ids of Google, Meta,
+// Microsoft, X, TikTok, LinkedIn, Yandex, Mailchimp and HubSpot. Only names
+// that mean nothing else are here. One such as "ref" or "source" may choose the
+// page, and a page wrongly taken for another is lost.
+const TRACKING = /^(?:utm_\w+|gclid|gclsrc|dclid|gbraid|wbraid|gad_source|gad_campaignid|srsltid|_ga|_gl|fbclid|igshid|msclkid|twclid|ttclid|li_fat_id|yclid|mc_cid|mc_eid|_hsenc|_hsmi)$/i
+
 // pageKey is a page's address as two APIs may write it apart: http and
 // https alike, the host in lower case without www., no #fragment or closing
-// slash; its ?query kept, as another query may be another page
+// slash; its ?query kept but for tracking, as another query may be another page
 export function pageKey(raw) {
   const s = String(raw ?? "").trim()
   try {
     const u = new URL(s)
-    return `https://${u.host.toLowerCase().replace(/^www\./, "")}${u.pathname.replace(/\/+$/, "")}${u.search}`
+    const query = u.search.slice(1).split("&").filter((part) => part && !TRACKING.test(part.split("=", 1)[0])).join("&")
+    return `https://${u.host.toLowerCase().replace(/^www\./, "")}${u.pathname.replace(/\/+$/, "")}${query && "?" + query}`
   } catch {
     return s
   }

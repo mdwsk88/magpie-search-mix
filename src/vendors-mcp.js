@@ -52,7 +52,6 @@ export const MCP = {
     base: "https://api.parallel.ai",
     paths: ["/v1/search", "/mcp"],
     keyOptional: true,
-    keylessURL: PARALLEL_MCP,
     async execute({ base, key, query, n, url, signal, fetchImpl }) {
       const q = word(query)
       if (key) {
@@ -77,7 +76,6 @@ export const MCP = {
     base: "https://api.search.tinyfish.ai/",
     paths: ["/mcp"],
     keyOptional: true,
-    keylessURL: TINYFISH_MCP,
     async execute({ base, key, query, n, url, signal, fetchImpl }) {
       const q = word(query)
       const params = { query: q, domain_type: "web" }

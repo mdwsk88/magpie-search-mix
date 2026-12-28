@@ -17,6 +17,8 @@ const TOKEN = /^([a-z][a-z0-9-]*)(?:=([^@]*))?(?:@(.+))?$/i
 
 export class ConfigError extends Error {}
 
+const ids = () => Object.keys(VENDORS).join(", ")
+
 export const HOW = 'join sources with "+" in one field, without spaces, commas or semicolons'
 
 // parseSources reads the key field into [{ vendor, name, keys, url, label }].
@@ -42,9 +44,10 @@ export function parseSources(text) {
       return
     }
     const vendor = m[1].toLowerCase()
-    // A missing "=" or a "+" inside a key can put a secret in the API slot.
+    // A missing "=" or a "+" inside a key can put a secret in the API slot,
+    // so what is there is never said, only what could be.
     if (!Object.hasOwn(VENDORS, vendor)) {
-      errors.push(`${at}: unknown search API`)
+      errors.push(`${at}: unknown search API (one of ${ids()})`)
       return
     }
     const v = VENDORS[vendor]

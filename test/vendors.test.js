@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, test } from "bun:test"
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import { Refused, askSource, resetState, restFor } from "../src/mix.js"
-import { USER_AGENT, VENDORS, baseOf, plain, wsaCntFor } from "../src/vendors.js"
+import { USER_AGENT, VENDORS, baseOf, plain, shortQuery, wsaCntFor } from "../src/vendors.js"
 
 const fixture = (f) => readFileSync(join(import.meta.dir, "fixtures", f), "utf8")
 const src = (vendor, key = "", url = `https://fake.example/${vendor}`) => ({ vendor, name: VENDORS[vendor].name, keys: key ? [key] : [], url, label: vendor })
@@ -254,5 +254,42 @@ describe("addresses and text", () => {
       }
       expect(id).toMatch(/^[a-z][a-z0-9-]*$/)
     }
+  })
+})
+
+describe("a query longer than an API takes", () => {
+  // You.com's free search answered 422 "Query too long: 102 words, 775 chars.
+  // Max 50 words, 400 chars."; Brave documents the same limit for q.
+  const long = Array.from({ length: 102 }, (_, i) => `word${i}x`).join(" ")
+  const words = (s) => s.trim().split(/\s+/).length
+
+  for (const [vendor, key, reply, sent] of [
+    ["you", "", '{"results":{"web":[{"url":"https://go.dev/","title":"Go"}]}}', (r) => r.query.query],
+    ["brave", "brave-k", '{"web":{"results":[{"url":"https://go.dev/","title":"Go"}]}}', (r) => r.query.q],
+  ]) {
+    test(`${vendor} is asked with its first 50 words, 400 characters at most`, async () => {
+      const f = fake(() => reply)
+      await askSource(src(vendor, key), long, 6, undefined, f)
+      const q = sent(f.asked[0])
+      expect(words(q)).toBeLessThanOrEqual(50)
+      expect(q.length).toBeLessThanOrEqual(400)
+      expect(long.startsWith(q)).toBe(true)
+      expect(q.endsWith("x")).toBe(true) // a whole word
+      await askSource(src(vendor, key), "latest  go release", 6, undefined, f)
+      expect(sent(f.asked[1])).toBe("latest  go release") // one that fits goes as written
+    })
+  }
+
+  test("You.com with a key is asked with all of it: only its free search has the limit", async () => {
+    const f = fake(() => '{"results":{"web":[]}}')
+    await askSource(src("you", "you-k"), long, 6, undefined, f)
+    expect(f.asked[0].body.query).toBe(long)
+  })
+
+  test("text without spaces is cut at 400 characters, never through an emoji", () => {
+    expect(shortQuery("搜".repeat(600))).toBe("搜".repeat(400))
+    expect(shortQuery("Go 版本 " + "搜".repeat(600)).length).toBe(400)
+    const cut = shortQuery("搜".repeat(399) + "🐦".repeat(5))
+    expect(cut).toBe("搜".repeat(399))
   })
 })

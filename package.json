@@ -1,13 +1,12 @@
 {
   "name": "magpie-search-mix",
-  "version": "0.5.0",
-  "description": "Set up a search mix visually. Combine DeepSeek, Tavily, You.com and more with failover.",
+  "version": "0.4.0",
+  "description": "Mixes two search APIs for the AI: more accurate than one. Try DeepSeek + Tavily or You.com.",
   "type": "module",
   "main": "index.js",
   "files": [
     "index.js",
     "src/",
-    "page/",
     "README.md",
     "README.zh-CN.md",
     "LICENSE"
@@ -40,14 +39,8 @@
   "magpie": {
     "name": "magpie-search-mix",
     "summary": {
-      "en": "Set up a search mix visually. Combine DeepSeek, Tavily, You.com and more with failover.",
-      "zh": "混合搜索配置台。点选 DeepSeek、Tavily、You.com 等来源，失败时自动补位。"
-    },
-    "page": {
-      "title": "Search Mix",
-      "titles": { "zh": "混合搜索配置", "zh-TW": "混合搜尋設定" },
-      "file": "page/index.html",
-      "icon": "page/icon.svg"
+      "en": "Mixes two search APIs for the AI: more accurate than one. Try DeepSeek + Tavily or You.com.",
+      "zh": "混合搜索：同时问两家搜索 API，比只用一家更准。如 DeepSeek 搭配 Tavily 或 You.com。"
     },
     "options": {
       "width": 2,
@@ -57,7 +50,6 @@
     }
   },
   "scripts": {
-    "test": "bun test",
-    "page": "bun scripts/build-page.js"
+    "test": "bun test"
   }
 }

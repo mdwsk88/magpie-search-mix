@@ -10,7 +10,6 @@
 //   pages(json) → [{ title, url, text, age }]              its pages, in order
 //   inBodyError(json, status) → { status, code } | null    a known code or an empty string
 //   refusalHint(status, keyed) → string                    a local explanation
-//   keylessURL?  public endpoint for the editor when the default keyless host differs
 // Adding a search API is adding an entry here, with tests in test/vendors.test.js.
 
 import { discard, readText } from "./reply.js"
@@ -18,7 +17,7 @@ import { REST } from "./vendors-rest.js"
 import { MCP } from "./vendors-mcp.js"
 
 export { discard }
-export const VERSION = "0.5.0"
+export const VERSION = "0.4.0"
 export const USER_AGENT = `magpie-search-mix/${VERSION} (+https://github.com/mdwsk88/magpie-search-mix)`
 
 // the most of a page's text passed on; magpie cuts it again to its own limit
@@ -114,6 +113,20 @@ export async function callJSON(fetchImpl, { url, init }, signal, { fixed = {} } 
 export function firstRunes(s, n) {
   const r = [...s]
   return r.length > n ? r.slice(0, n).join("") : s
+}
+
+// shortQuery is s cut to what You.com's free search and Brave take: 50 words
+// and 400 characters. A longer one is refused (422), so the source is lost.
+// It ends on a whole word where one is near, and never inside an emoji.
+export function shortQuery(s, words = 50, chars = 400) {
+  const all = s.trim().split(/\s+/)
+  if (all.length <= words && s.length <= chars) return s
+  const out = all.slice(0, words).join(" ")
+  if (out.length <= chars) return out
+  const space = out.lastIndexOf(" ", chars)
+  let end = space > chars - 40 ? space : chars
+  if (/[\uD800-\uDBFF]/.test(out[end - 1])) end--
+  return out.slice(0, end)
 }
 
 const str = (v) => (typeof v === "string" ? v : v == null ? "" : String(v))
@@ -300,7 +313,7 @@ export const VENDORS = {
     name: "Brave Search",
     base: "https://api.search.brave.com",
     paths: ["/res/v1/web/search"],
-    request: ({ base, key, query, n }) => get(`${base}/res/v1/web/search`, { q: query, count: n }, key ? { "X-Subscription-Token": key } : {}),
+    request: ({ base, key, query, n }) => get(`${base}/res/v1/web/search`, { q: shortQuery(query), count: n }, key ? { "X-Subscription-Token": key } : {}),
     pages: (j) => generic(field(field(j, "web"), "results")),
   },
   exa: {
@@ -327,9 +340,8 @@ export const VENDORS = {
     base: "https://ydc-index.io",
     paths: ["/v1/search", "/v1/agents/search"],
     keyOptional: true, // its free search: 100 a day for each address
-    keylessURL: YOU_FREE,
     request: ({ base, key, query, n, url }) =>
-      key ? post(`${base}/v1/search`, { query, count: n }, { "X-API-Key": key }) : get(url ? `${base}/v1/agents/search` : YOU_FREE, { query, count: n }),
+      key ? post(`${base}/v1/search`, { query, count: n }, { "X-API-Key": key }) : get(url ? `${base}/v1/agents/search` : YOU_FREE, { query: shortQuery(query), count: n }),
     pages: youPages,
     refusalHint: (status, keyed) => status === 402 && !keyed ? "Free searches used up for today" : "",
   },

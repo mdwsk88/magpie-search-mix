@@ -4,9 +4,7 @@
 
 A web search API for [magpie](https://github.com/yetone/magpie) that asks two or more search APIs at once and gives the agent their pages together: taken in turn from each, a page they both found kept once.
 
-**[Set up your mix visually](#set-it-up)**. Choose from 31 sources, arrange them and enter keys or addresses as prompted. You can also import an existing mix.
-
-In [a small personal test](#how-many-pages), DeepSeek and You.com together scored higher than either alone. Results depend on the questions and the sources.
+Two mixed are often more accurate than one alone: DeepSeek, for example, may do better on Chinese pages, and Tavily or You.com on the rest. In [a small test](#how-many-pages), DeepSeek and You.com in turn scored higher than either alone.
 
 An unofficial community plugin by mdwsk88. It is not part of magpie.
 
@@ -14,17 +12,17 @@ magpie v0.1.3199 and later can also mix search APIs by itself. See [magpie's own
 
 ## What it does
 
-When magpie calls this plugin with the default options, it proceeds as follows. A native mix can take priority even when this entry is first.
+When an agent searches through magpie (Claude Code's WebSearch, Codex's web_search, or magpie's web-search MCP server) and magpie-search-mix is first in magpie's Web search list:
 
 1. It asks the first two of its sources at once.
-2. While time remains, a source that fails, finds nothing, takes longer than 10 seconds, or has every key resting after a refusal gives its place to the next unused source.
-3. It takes the pages in turn: each source's first, then each one's second, and so on. A page two sources found is kept once (by its address), up to the number of pages the search asked for.
+2. A source that fails, finds nothing, takes longer than 10 seconds, or has every key resting after a refusal gives its place to the next source that hasn't been asked yet.
+3. It takes the pages in turn: each source's first, then each one's second, and so on. A page two sources found is kept once (by its address, tracking parts such as `utm_*`, `gclid` and `fbclid` aside), up to the number of pages the search asked for.
 
-One source with pages is enough to return results. A successful test of the plugin does not check every source. If all sources respond normally with no pages, the result is empty. If there are no pages and at least one failure, the plugin reports a combined error without an HTTP status for the whole key field. Magpie can then try another entry. Choose fallbacks that do not repeat the same sources.
+If every source finds nothing, it returns no pages. If every source fails, it fails. Either way magpie goes on to the next search API in its list, so keep your usual APIs below it as a fallback.
 
 ## Search APIs it can mix
 
-The same name in another plugin or in magpie may use a different protocol or require different credentials.
+Each one is asked, and its reply read, the way magpie asks the same API in its own Web search list.
 
 | Id | Search API | Key |
 |---|---|---|
@@ -68,22 +66,17 @@ magpie plugin add github:mdwsk88/magpie-search-mix
 
 ## Set it up
 
-### Use the editor
-
-1. Enable a version with the editor and open **Plugins › Search Mix** in magpie's sidebar. The initial `you+parallel` mix is a keyless example. The editor does not read your current settings.
-2. Click **Choose sources**, uncheck any examples you don't want and select your sources. Or select **Import mix** and paste a complete key field you already have. A failed import keeps the draft. A successful one replaces only the sources.
-3. Keep at least two sources. Drag the handle on the left, or focus it and use the up and down arrows. Expand a row to add rotating keys or another address. Group keys for the same source and address in one row. Resolve duplicate or missing entries before copying.
-4. Click **Copy mix**. Check [magpie's own mix mode](#magpies-own-mix-mode) to avoid enabling the same source twice. For a new entry, select **magpie-search-mix** under **Settings › Models › Web search**, paste into the key field and click **Add**. Move it to the top if it should run first. For an existing entry follow [Replacing a saved combination](#replacing-a-saved-combination).
-5. Only use **Copy strategy** to change the active strategy. Under **Plugins › Installed › magpie-search-mix › Options**, update `width`, `order` and `perSourceSeconds`, keeping `logDir` and other fields. Paste the mix first so the second copy won't overwrite it on the clipboard. **Reset defaults** affects only the draft. The key field leaves the strategy unchanged.
-
-**Format valid** means the draft passed local checks. The editor does not test keys, quotas or connectivity, persist drafts, change magpie settings or contact search sources. The preview masks keys and addresses. Copy places the full mix on the system clipboard. If copying is blocked, follow the manual copy prompt. Consider clipboard history and device sync. Use **Clear** when done and clear the clipboard separately.
-
-### Manual setup
-
-If the editor is unavailable, you can still enter the original format in the key field.
+In magpie's **Settings › Models › Web search**, add **magpie-search-mix**, move it to the top, and write its sources in its key field, joined by `+`:
 
 ```text
 deepseek=sk-…+you+tavily=tvly-…
+```
+
+From a terminal:
+
+```sh
+magpie search add magpie-search-mix:mix 'deepseek=sk-…+you+tavily=tvly-…'
+magpie search move magpie-search-mix:mix 1
 ```
 
 The key field holds the sources in the order they are asked (unless the `order` option is `"random"`), joined by `+`. Each source is:
@@ -102,13 +95,11 @@ The key field holds the sources in the order they are asked (unless the `order` 
 | `tavily=tvly-a@https://relay.example.com/tavily` | Tavily at an address of your own, as magpie's `url=` |
 | `search1api=s1-…` | Search1API with its static key |
 
-Use one unbroken string with at least two sources. Magpie splits on spaces, commas and semicolons and passes just one key field value per search. A leading, trailing or doubled `+` now reports an empty source. The format has no escape for a literal `+` in a key. Configuration errors identify the position (starting at 1) and may name a recognized API. They omit unknown input, keys and addresses.
+Use `+` between sources, not spaces, commas or semicolons: magpie splits a key field at those into several keys and hands a search API one of them per search. If the plugin is handed a single source, it says so in magpie's request log rather than search with it.
 
-Keep the combined value in magpie's key field. Keep it out of plugin options, shell history and diagnostics. The plugin reads no magpie files. Check any custom address before sending keys to it.
+An error about the key field names the source by its position and says what is wrong, never what was typed there, so a misplaced key stays out of the logs. A leading, trailing or doubled `+` is an error too.
 
-### Replacing a saved combination
-
-In [magpie v0.1.6896](https://github.com/yetone/magpie/blob/v0.1.6896/internal/gui/assets/plugins/search/settings.js#L110), Add appends a value. Pause the plugin's search entry, add the complete new combination, verify it is enabled, disable the old one, then resume the entry. Leaving both on can rotate them. To undo the change, pause again, enable the old combination first, then disable the new one and resume. A key-required entry must retain [at least one enabled key](https://github.com/yetone/magpie/blob/v0.1.6896/internal/provider/search_api.go#L631-L685).
+The keys stay in magpie's own key store, masked in its window. The plugin sends each key only to its own API, or to the address you set for that source. It reads no file of magpie's.
 
 ## Options
 
@@ -120,14 +111,14 @@ magpie plugin options magpie-search-mix '{"width": 3}'
 |---|---|---|
 | `width` | `2` | how many sources are asked at once |
 | `order` | `"listed"` | the order the sources are asked in: `"listed"`, as written in the key field; `"random"`, shuffled anew for each search. `{"width": 1, "order": "random"}` asks one source at random each time, the next taking its place if it fails |
-| `perSourceSeconds` | `10` | seconds per source, limited by the remaining search time |
+| `perSourceSeconds` | `10` | how long a source is waited for before the next one takes its place; a whole search takes 25 seconds at most |
 | `logDir` | none | a folder to log each search to (`search-mix.jsonl`): each source's time, pages or error. Never the query or a key |
 
-**Time limit.** All slots, replacements and key attempts in one plugin call share 25 seconds. For example, if A succeeds right away while B and C each time out after 10 seconds, D has about 5 seconds left. When time runs out, the plugin signals cancellation, stops scheduling searches and merges completed results. With no pages, a timeout is a plain error. A timeout alone does not put keys on cooldown.
+**A search takes 25 seconds at most.** All the sources, stand-ins and further keys share that time. When it is up, no other source is asked and the pages found so far are returned; only a search with none fails. magpie waits 30 seconds for an attempt, which leaves a few to merge and return. A timeout alone doesn't rest a key.
 
-The fixed limit leaves about 5 seconds for overhead in a [30-second attempt](https://github.com/yetone/magpie/blob/v0.1.6896/internal/gateway/search_api.go#L272-L281) ([two minutes divided by four](https://github.com/yetone/magpie/blob/v0.1.6896/internal/gateway/search.go#L64-L68)). It also applies to older configurations with a longer per-source limit. An earlier host cancellation or a blocked event loop can prevent delivery. There is no new setting. MCP session cleanup may finish separately.
+Each JSON reply can be up to 10 MiB. For MCP event streams the same limit applies to the bytes read through the matching event. If a successful HTTP reply exceeds the limit, the plugin tries the next source. An HTTP refusal still rests the key even if its body is too large to read.
 
-Each JSON reply can be up to 10 MiB. For MCP event streams the same limit applies to the bytes read through the matching event. If a successful HTTP reply exceeds the limit, the plugin tries the next source while time remains. An HTTP refusal still rests the key even if its body is too large to read.
+A query longer than an API takes is cut to its limit: DeepSeek 128 characters, Doubao 100, Zhipu 70, You.com's free search and Brave 50 words and 400 characters.
 
 Diagnostics use local explanations and recognized error codes. They omit the upstream error message and raw response body.
 
@@ -149,36 +140,35 @@ With only 6 pages, a third source mostly pushes out good pages of the first two,
 
 ## magpie's own mix mode
 
-With at least two enabled search APIs, [magpie v0.1.6896](https://github.com/yetone/magpie/blob/v0.1.6896/internal/gui/assets/plugins/search/settings.js#L249-L280) offers **In order** and **All at once** under **Settings › Models › Advanced**. To pick a subset or clear the selection, the CLI also supports these commands.
+magpie v0.1.3199 and later can mix the search APIs set up in its own Web search list, from [yetone/magpie#2845](https://github.com/yetone/magpie/issues/2845). It is off by default. To mix every enabled search API, set **Ask the search APIs** to **All at once** in **Settings › Models › Advanced**. To mix only some of them, or to turn it off, use a terminal:
 
 ```sh
 magpie search mix deepseek,you,tavily
 magpie search mix off
 ```
 
-| Choice | Native mix | This plugin |
-|---|---|---|
-| Setup | Manage and test individual entries in magpie | Edit each source visually and paste one combined field. Supports several addresses for the same API |
-| Scheduling | All selected entries at once | Up to `width` at once, in listed or random order |
-| A returns pages, B fails or finds nothing, C is spare | [Keep A](https://github.com/yetone/magpie/blob/v0.1.6896/internal/gateway/search_api.go#L144-L207). Try C only if the group has no pages | Keep A and try C for B's slot |
-| Page limit | Twice the requested count, capped at 20 | Requested count, capped at 20 |
+It asks all the APIs it mixes at once and gives the agent up to twice the search's number of pages, at most 20. This plugin differs in three ways:
 
-**Use one scheduler.** For native mixing, disable the plugin entry before selecting sources. For plugin mixing, select **In order** and disable duplicate individual entries. A native group can run ahead of the plugin regardless of list order. **All at once** can call the plugin and individual entries together. Even outside the group, a fallback can ask the same API again after the group or the plugin fails. [Quick check](https://github.com/yetone/magpie/blob/v0.1.6896/internal/gateway/pipeline_check.go#L229-L252) checks enabled entries individually, even in ordered mode.
+- It asks `width` sources at once, 2 by default; the others only stand in for one that fails. So when you mix three or more APIs, a search asks fewer of them than magpie's mode, which asks every mixed API each time.
+- Its pages stay within the search's number.
+- Its sources and their keys are written in its own key field, not set up one by one in magpie's list.
+
+If your magpie has its own mix mode and you don't need these, try that first.
+
+Don't run both. With this plugin, leave **Ask the search APIs** on **In order**: **All at once** asks the plugin and the other APIs in the list together, so an API that is also one of the plugin's sources is asked twice.
 
 ## Costs
 
-`width` limits concurrent sources. Fallbacks, key rotation and retries can increase requests. Charges depend on each provider's terms.
+Each search costs one search on every source asked: two by default, more when one gives its place to the next. Check each API's own pricing and free allowance.
 
 ## Development
 
-`bun scripts/build-page.js` refreshes `page/catalog.js` from the sources. Supply an output path to also build an offline HTML editor with the same features and browser-based copying. These commands need no credentials.
-
 ```sh
-bun scripts/build-page.js ../search-mix.html
-bun test --no-install
+bun test
+SEARCH_MIX_SOURCES='you+tavily=tvly-…' bun scripts/try.js "a question"
 ```
 
-For a separate live test, set `SEARCH_MIX_SOURCES` securely and run `bun scripts/try.js "a question"`. This contacts real APIs and prints what each source did and the merged pages, never a key.
+`scripts/try.js` runs one search with real APIs and prints what each source did and the merged pages, never a key.
 
 To add a search API, add an entry to `src/vendors.js` (how to ask it and how to read its reply) and tests to `test/vendors.test.js`. One that takes its own request goes in `src/vendors-rest.js`; one that speaks MCP goes in `src/vendors-mcp.js`, over the client in `src/mcp.js`. Their tests are `test/vendors-rest.test.js` and `test/vendors-mcp.test.js`.
 

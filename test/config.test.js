@@ -36,7 +36,7 @@ describe("the key field", () => {
     }
     expect(err).toBeInstanceOf(ConfigError)
     expect(err.status).toBeUndefined()
-    expect(err.message).toContain("source 1: unknown search API")
+    expect(err.message).toContain("source 1: unknown search API (one of tavily, brave,")
     expect(err.message).not.toContain("bing")
     expect(err.message).toContain("source 2: tavily needs its key")
     expect(err.message).toContain("source 3: searxng needs its address")

@@ -126,6 +126,27 @@ describe("merging", () => {
     expect(pageKey("https://example.com/a?id=1")).not.toBe(pageKey("https://example.com/a?id=2"))
   })
 
+  test("what only says where a link was clicked doesn't make another page", () => {
+    const page = pageKey("https://example.com/a?id=1&lang=zh%20CN")
+    for (const url of [
+      "https://example.com/a?utm_source=x&id=1&lang=zh%20CN&utm_medium=email",
+      "https://example.com/a?id=1&lang=zh%20CN&gclid=Cj0K",
+      "https://example.com/a?fbclid=IwAR&id=1&lang=zh%20CN#top",
+      "https://example.com/a?id=1&UTM_Campaign=spring&lang=zh%20CN&msclkid=9&srsltid=Af",
+    ]) expect(pageKey(url)).toBe(page)
+    expect(pageKey("https://example.com/a/?utm_source=x&gclid=y")).toBe(pageKey("https://example.com/a"))
+  })
+
+  test("any other part of the query may be another page, however it looks", () => {
+    const urls = ["https://example.com/a", "https://example.com/a?ref=main", "https://example.com/a?ref=dev", "https://example.com/a?source=x", "https://example.com/a?utm=1", "https://example.com/a?my_gclid=1", "https://example.com/a?id=1&id=2", "https://example.com/a?id=2&id=1", "https://example.com/a?q=utm_source"]
+    expect(new Set(urls.map(pageKey)).size).toBe(urls.length)
+  })
+
+  test("a page found with and without a tracking address is given once, as it was found first", () => {
+    const got = interleave([[{ url: "https://x.example/1?utm_source=news", text: "" }], [{ url: "https://x.example/1", text: "b" }, { url: "https://x.example/1?page=2", text: "c" }]], 6)
+    expect(got).toEqual([{ url: "https://x.example/1?utm_source=news", text: "b" }, { url: "https://x.example/1?page=2", text: "c" }])
+  })
+
   test("each list's first, then each one's second, at most n", () => {
     const a = [{ url: "https://x/1", text: "" }, { url: "https://x/2", text: "a2" }, { url: "https://x/3", text: "a3" }]
     const b = [{ url: "https://y/1", text: "b1" }, { url: "http://x/1/", text: "b-dup" }, { url: "https://y/3", text: "b3" }]
