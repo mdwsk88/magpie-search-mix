@@ -528,7 +528,8 @@
         h("div", { class: "list empty" }, h("h2", {}, t("emptyTitle")), h("p", {}, t("emptyHint")),
           h("div", { class: "presets" },
             preset(["deepseek", "you", "tavily"], nameOf("deepseek") + " + " + nameOf("you"), `${t("presetSpare", { name: nameOf("tavily") })}${lang ? ". " : "。"}${t("presetKeyed")}`),
-            preset(["you", "parallel"], nameOf("you") + " + " + nameOf("parallel"), t("presetFree")))),
+            preset(["you", "parallel"], nameOf("you") + " + " + nameOf("parallel"), t("presetFree"))),
+          h("small", {}, t("emptyOld"))),
         help, parts.bar)
       return bar()
     }

@@ -49,7 +49,7 @@ globalThis.mixStrings = {
   keysNoneHint: ["这些来源都能直接用。想换成自己的密钥，点来源右边的设置", "These sources work as they are. To use a key of your own, open a source's settings"],
   keysTodo: ["填好 {names} 的密钥就能用了", "Ready once it has keys for {names}"],
   keysTodoHint: ["按右边的路径登录，Magpie 会逐家询问并自己保存。旧的组合串可以整串粘贴进第一个框。填好之前，搜索先用列表里的下一个 API", "Sign in there: magpie asks for each key and keeps it itself. An old key field can be pasted whole into the first box. Until then, searches go to the next API in the list"],
-  keysSaveFirst: ["先保存，再按右边的路径登录，Magpie 会逐家询问并自己保存", "Save first, then sign in there. magpie asks for each key and keeps it itself"],
+  keysSaveFirst: ["保存后按右边的路径登录，Magpie 会逐家询问并自己保存。要用旧的组合串，保存前先到「设置 › 模型 › 联网搜索」复制，保存后那里就不显示了", "Save, then sign in there: magpie asks for each key and keeps it itself. To reuse an old key field, copy it in Settings › Models › Web search before you save, as it isn't shown there afterwards"],
   keysNew: ["新加的 {names} 还要填密钥", "Newly added, still without a key: {names}"],
   keysNewHint: ["按右边的路径重新登录，已有的留空就会保留", "Sign in again there. Leave the ones you have empty to keep them"],
   keysTyped: ["已填好", "Done"],
@@ -67,6 +67,7 @@ globalThis.mixStrings = {
   help4: ["以前写在密钥栏里的组合串继续有效，在这里保存后改用这里的设置。想换回去，移除全部来源再保存。", "A key field you wrote before works until you save here. To go back to it, remove every source and save."],
 
   emptyTitle: ["选两家以上，一次问多家", "Pick two or more to ask at once"],
+  emptyOld: ["写在密钥栏里的来源照常能用，只是这里看不到", "Sources written in the key field go on working. They can't be shown here"],
   emptyHint: ["从常用组合开始，或者自己挑", "Start from a common mix, or pick your own"],
   presetKeyed: ["DeepSeek 和 Tavily 要密钥", "DeepSeek and Tavily need keys"],
   presetFree: ["不用密钥，马上能用", "No keys, ready to use"],
