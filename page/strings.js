@@ -68,7 +68,7 @@ globalThis.mixStrings = {
 
   emptyTitle: ["选两家以上，一次问多家", "Pick two or more to ask at once"],
   emptyHint: ["从常用组合开始，或者自己挑", "Start from a common mix, or pick your own"],
-  presetKeyed: ["两家都要密钥，You.com 免费", "Two need keys, You.com is free"],
+  presetKeyed: ["DeepSeek 和 Tavily 要密钥", "DeepSeek and Tavily need keys"],
   presetFree: ["不用密钥，马上能用", "No keys, ready to use"],
   presetSpare: ["{name} 候补", "{name} on standby"],
 
