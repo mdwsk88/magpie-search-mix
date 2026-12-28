@@ -115,6 +115,20 @@ export function firstRunes(s, n) {
   return r.length > n ? r.slice(0, n).join("") : s
 }
 
+// shortQuery is s cut to what You.com's free search and Brave take: 50 words
+// and 400 characters. A longer one is refused (422), so the source is lost.
+// It ends on a whole word where one is near, and never inside an emoji.
+export function shortQuery(s, words = 50, chars = 400) {
+  const all = s.trim().split(/\s+/)
+  if (all.length <= words && s.length <= chars) return s
+  const out = all.slice(0, words).join(" ")
+  if (out.length <= chars) return out
+  const space = out.lastIndexOf(" ", chars)
+  let end = space > chars - 40 ? space : chars
+  if (/[\uD800-\uDBFF]/.test(out[end - 1])) end--
+  return out.slice(0, end)
+}
+
 const str = (v) => (typeof v === "string" ? v : v == null ? "" : String(v))
 
 // field is o[name], else the key that differs only in case: Go's
@@ -299,7 +313,7 @@ export const VENDORS = {
     name: "Brave Search",
     base: "https://api.search.brave.com",
     paths: ["/res/v1/web/search"],
-    request: ({ base, key, query, n }) => get(`${base}/res/v1/web/search`, { q: query, count: n }, key ? { "X-Subscription-Token": key } : {}),
+    request: ({ base, key, query, n }) => get(`${base}/res/v1/web/search`, { q: shortQuery(query), count: n }, key ? { "X-Subscription-Token": key } : {}),
     pages: (j) => generic(field(field(j, "web"), "results")),
   },
   exa: {
@@ -327,7 +341,7 @@ export const VENDORS = {
     paths: ["/v1/search", "/v1/agents/search"],
     keyOptional: true, // its free search: 100 a day for each address
     request: ({ base, key, query, n, url }) =>
-      key ? post(`${base}/v1/search`, { query, count: n }, { "X-API-Key": key }) : get(url ? `${base}/v1/agents/search` : YOU_FREE, { query, count: n }),
+      key ? post(`${base}/v1/search`, { query, count: n }, { "X-API-Key": key }) : get(url ? `${base}/v1/agents/search` : YOU_FREE, { query: shortQuery(query), count: n }),
     pages: youPages,
     refusalHint: (status, keyed) => status === 402 && !keyed ? "Free searches used up for today" : "",
   },

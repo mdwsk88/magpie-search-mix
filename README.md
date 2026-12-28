@@ -118,6 +118,8 @@ magpie plugin options magpie-search-mix '{"width": 3}'
 
 Each JSON reply can be up to 10 MiB. For MCP event streams the same limit applies to the bytes read through the matching event. If a successful HTTP reply exceeds the limit, the plugin tries the next source. An HTTP refusal still rests the key even if its body is too large to read.
 
+A query longer than an API takes is cut to its limit: DeepSeek 128 characters, Doubao 100, Zhipu 70, You.com's free search and Brave 50 words and 400 characters.
+
 Diagnostics use local explanations and recognized error codes. They omit the upstream error message and raw response body.
 
 ## How many pages
