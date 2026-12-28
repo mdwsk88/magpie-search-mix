@@ -21,11 +21,12 @@ export const SearchMix = async (_input, options = {}) => {
         keysURL: "https://github.com/mdwsk88/magpie-search-mix#set-it-up",
         keyOptional: false,
         async execute({ query, count, key }, ctx) {
+          const startedAt = performance.now()
           const sources = parseSources(key)
           // one source is what magpie hands over when the sources were split
           // by spaces or commas: magpie takes those as several keys, one a search
           if (sources.length < 2) throw new ConfigError(`magpie-search-mix needs at least two sources: ${HOW}`)
-          return mixSearch({ query, count, sources, width, order, perSourceMs, signal: ctx?.abort, log })
+          return mixSearch({ query, count, sources, width, order, perSourceMs, signal: ctx?.abort, log, startedAt })
         },
       },
     },

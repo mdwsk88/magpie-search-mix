@@ -111,8 +111,10 @@ magpie plugin options magpie-search-mix '{"width": 3}'
 |---|---|---|
 | `width` | `2` | how many sources are asked at once |
 | `order` | `"listed"` | the order the sources are asked in: `"listed"`, as written in the key field; `"random"`, shuffled anew for each search. `{"width": 1, "order": "random"}` asks one source at random each time, the next taking its place if it fails |
-| `perSourceSeconds` | `10` | how long a source is waited for before the next one takes its place |
+| `perSourceSeconds` | `10` | how long a source is waited for before the next one takes its place; a whole search takes 25 seconds at most |
 | `logDir` | none | a folder to log each search to (`search-mix.jsonl`): each source's time, pages or error. Never the query or a key |
+
+**A search takes 25 seconds at most.** All the sources, stand-ins and further keys share that time. When it is up, no other source is asked and the pages found so far are returned; only a search with none fails. magpie waits 30 seconds for an attempt, which leaves a few to merge and return. A timeout alone doesn't rest a key.
 
 Each JSON reply can be up to 10 MiB. For MCP event streams the same limit applies to the bytes read through the matching event. If a successful HTTP reply exceeds the limit, the plugin tries the next source. An HTTP refusal still rests the key even if its body is too large to read.
 

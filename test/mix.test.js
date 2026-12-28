@@ -206,6 +206,26 @@ describe("a mixed search", () => {
     expect(await mixSearch({ query: "q", count: 6, sources: [D, Y, T], fetchImpl: f })).toEqual([])
   })
 
+  for (const status of [401, 402, 403, 429]) {
+    test(`a normal empty reply and a ${status} give a plain error and rest only the refused key`, async () => {
+      const f = fakeFetch({
+        deepseek: ok(deepseekReply([])),
+        tavily: new Response("SyntheticPrivateBody", { status }),
+      })
+      const opts = { query: "SyntheticProbe", sources: [D, T], width: 1, fetchImpl: f }
+      const err = await mixSearch(opts).catch((e) => e)
+      expect(err).toBeInstanceOf(Error)
+      expect(err.status).toBeUndefined()
+      expect(err.message).toContain("deepseek: found nothing")
+      expect(err.message).toContain(`tavily: ${status}`)
+      expect(err.message).not.toContain("Synthetic")
+      expect(keysInTurn(D)).toEqual(D.keys)
+      expect(keysInTurn(T)).toEqual([])
+      await expect(mixSearch(opts)).rejects.toThrow("every key is resting")
+      expect(f.calls.map((c) => c.v)).toEqual(["deepseek", "tavily", "deepseek"])
+    })
+  }
+
   test("each source is asked for the count magpie gives, 6 when none, at most 20", async () => {
     expect([countOf(undefined), countOf(0), countOf("8"), countOf(50)]).toEqual([6, 6, 8, 20])
     const f = fakeFetch({ deepseek: ok(deepseekReply(urls("d", 12))), you: ok(youReply(urls("y", 12))) })
