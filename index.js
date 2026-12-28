@@ -1,12 +1,12 @@
 // magpie-search-mix: a web search API for magpie that asks two (or more) search APIs
-// at once and merges their pages. Its sources are chosen on its page, their
-// keys typed in magpie's sign-in (src/chosen.js); or both are written in its
-// key field in Settings › Models › Web search. See README.md.
+// at once and merges their pages. Its sources and their keys are set on its
+// page in magpie's sidebar (src/chosen.js), or written in its key field in
+// Settings › Models › Web search (src/config.js). See README.md.
 //
 // Only the plugin function is exported: magpie calls every function an
 // entry file exports as a plugin.
 
-import { PROVIDER, chosenSources, keysSignIn, readKeys, withKeys } from "./src/chosen.js"
+import { chosenSources, fieldKeys, savedKeys, withKeys } from "./src/chosen.js"
 import { ConfigError, HOW, parseSources } from "./src/config.js"
 import { makeLog } from "./src/log.js"
 import { isTest, mixSearch, testEach } from "./src/mix.js"
@@ -37,19 +37,13 @@ export const SearchMix = async (_input, options = {}) => {
     return { search: { mix } }
   }
 
-  // magpie asks an API with "auth" only once it is signed in to, so a mix that
-  // needs no key goes without
-  const keyed = chosen.sources.some((s) => s.needsKey)
-  if (keyed) mix.auth = PROVIDER
-  else mix.keyOptional = true
-  mix.execute = async ({ query, count }, ctx) => {
+  // no key is needed in the field then, but one that is there is handed over
+  const saved = savedKeys(options)
+  mix.keyOptional = true
+  mix.execute = async ({ query, count, key }, ctx) => {
     const startedAt = performance.now()
     if (chosen.error) throw chosen.error
-    if (keyed && typeof ctx?.getAuth !== "function") {
-      throw new ConfigError("this magpie is too old for keys typed in its sign-in. Update it, or remove every source on the plugin's page and use the key field")
-    }
-    const saved = keyed ? readKeys((await ctx.getAuth())?.key) : {}
-    return search({ query, count }, ctx, withKeys(chosen.sources, saved), startedAt)
+    return search({ query, count }, ctx, withKeys(chosen.sources, saved, fieldKeys(key)), startedAt)
   }
-  return { search: { mix }, ...keysSignIn(chosen.sources) }
+  return { search: { mix } }
 }

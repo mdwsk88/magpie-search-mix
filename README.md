@@ -4,7 +4,7 @@
 
 A web search API for [magpie](https://github.com/yetone/magpie) that asks two or more search APIs at once and gives the agent their pages together: taken in turn from each, a page they both found kept once.
 
-Pick the sources and their order on a page in magpie's sidebar, and let magpie keep the keys. There is nothing to write by hand.
+Pick the sources, their order and their keys on a page in magpie's sidebar. There is nothing to write by hand.
 
 ![The Search Mix page](https://raw.githubusercontent.com/mdwsk88/magpie-search-mix/main/docs/page.png)
 
@@ -74,30 +74,26 @@ magpie plugin add github:mdwsk88/magpie-search-mix
 
 Once installed, magpie's sidebar has **Search Mix** under **Plugins** (with the navigation at the top, it is next to **Plugins**).
 
-Start from a common mix, or pick your own with **Add a source**: two at least. Drag the handle at the left of a row to move it, or focus the handle and press the up and down arrows. The sources above **Standby** are asked in every search. Those below take the place of one that fails or finds nothing. Then press **Save**.
-
-The settings at the right of a row take an address of your own, such as a relay or gateway. A source that needs no key, such as You.com or Parallel, can be given yours there.
+Start from a common mix, or pick your own with **Add a source**: two at least. Drag the handle at the left of a row to move it, or focus the handle and press the up and down arrows. The sources above **Standby** are asked in every search. Those below take the place of one that fails or finds nothing.
 
 ### 2. Type the keys
 
-Skip this when none of the sources needs a key.
-
-Once the sources are saved on the page, open **Providers › Add a provider** and pick **Search Mix API keys** under **From plugins**. magpie asks for one key after another and keeps them in its own sign-in file. It calls this signing in, but there is no account to make: only keys are typed. Until then it passes magpie-search-mix by and asks the next search API in its list.
+A source marked **Add its key** needs one. Press that, paste the key, and press **Save** at the end. A source without its key is passed by.
 
 - Several keys for one source are split by `|`. They are used in turn, and one that is refused rests.
-- A key field you wrote before can be pasted whole into the first box, which answers for every source. Copy it from its row in **Settings › Models › Web search** before you save sources on the page: the row doesn't show it afterwards.
-- To change or add a key, press **Providers › Search Mix API keys › Sign in again**, type that one and leave the others empty to keep them.
-- The account is named for its sources. One still without a key has ✗ before its name.
+- A source such as You.com or Parallel works without a key. Given one, it uses yours.
+- The settings at the right of a row take an address of your own, such as a relay or gateway. A key goes with its address: at another one it has to be typed again, and the one saved isn't sent there.
+- A key saved is not shown again. Type another to replace it.
 
 ### 3. Turn it on and test it
 
-In **Settings › Models › Web search**, add **magpie-search-mix** and drag it to the top.
+In **Settings › Models › Web search**, add **magpie-search-mix** with its key left empty and drag it to the top.
 
 Press **Test** on its row and every source is searched once. When all answer, it shows the time they took. When one doesn't, it says which and why: `✗ You.com: 429 (rate limited) · ✓ DeepSeek · ✓ Tavily`.
 
 ### In the key field instead
 
-The page is optional. Sources and keys can be written in magpie-search-mix's key field, joined by `+`. With **Subscription accounts** turned off in magpie there is no signing in, and this is the only way for a source that needs a key.
+The page is optional. Sources and keys can be written in magpie-search-mix's key field, joined by `+`:
 
 ```text
 deepseek=sk-…+you+tavily=tvly-…
@@ -110,7 +106,7 @@ magpie search add magpie-search-mix:mix 'deepseek=sk-…+you+tavily=tvly-…'
 magpie search move magpie-search-mix:mix 1
 ```
 
-Once sources are saved on the page, the page decides, and the key field is left as it is, unused. To go back to it, remove every source on the page and save.
+Once sources are saved on the page, they and their order are the page's. A key that isn't typed there is taken from the key field, for the same API at the same address, so whoever wrote a key field before has nothing to type again. To go back to the key field altogether, remove every source on the page and save.
 
 The key field holds the sources in the order they are asked (unless the `order` option is `"random"`), joined by `+`. Each source is:
 
@@ -134,19 +130,25 @@ An error about the key field names the source by its position and says what is w
 
 ### Where the keys go
 
-Either way magpie keeps the keys. The plugin sends each one only to its own API, or to the address you set for that source, and reads no file of magpie's. The page never sees a key and has no network: all it can read is the plugin's own options and the names of your providers, which tell it whether you are signed in.
+The plugin sends each key only to its own API, or to the address you set for that source, and reads no file of magpie's.
+
+- Keys typed on the page are kept in the plugin's options, in magpie's `plugins.json`. Like magpie's own `providers.json`, it is a plain-text file that only your system account can read.
+- magpie's editor of a plugin's options and `magpie plugin options magpie-search-mix` show these keys as they are. Mind that before you share a screen or a log. magpie leaves them out of a backup without keys.
+- The page has no network, and doesn't show a key once it is saved.
+- magpie keeps the key field's keys as it does any search API's.
 
 ## Options
 
-The first four are on the page. A terminal can set them too. It replaces all of them, so write the ones you want to keep as well:
+All but `logDir` are set on the page. A terminal can set them too, but it **replaces every option, the keys typed on the page included**, so it suits a plugin set up without the page:
 
 ```sh
-magpie plugin options magpie-search-mix '{"sources": ["deepseek", "you", "tavily"], "width": 3}'
+magpie plugin options magpie-search-mix '{"width": 3, "order": "random"}'
 ```
 
 | Option | Default | Meaning |
 |---|---|---|
-| `sources` | none | the sources picked on the page, such as `["deepseek", "you", {"api": "searxng", "url": "https://searx.example.com"}]`. With `"key": true`, one that needs no key is asked with yours. Options are shown as they are, so never write a key here |
+| `sources` | none | the sources picked on the page, such as `["deepseek", "you", {"api": "searxng", "url": "https://searx.example.com"}]` |
+| `keys` | none | the keys typed on the page, by source: `{"deepseek": "…", "tavily@https://relay.example.com": "…"}` |
 | `width` | `2` | how many sources are asked at once |
 | `order` | `"listed"` | the order the sources are asked in: `"listed"`, as they are listed; `"random"`, shuffled anew for each search. `{"width": 1, "order": "random"}` asks one source at random each time, the next taking its place if it fails |
 | `perSourceSeconds` | `10` | how long a source is waited for before the next one takes its place; a whole search takes 25 seconds at most |
