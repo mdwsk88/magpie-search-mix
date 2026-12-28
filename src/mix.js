@@ -69,6 +69,14 @@ export function keysInTurn(source, now = Date.now()) {
   return order.map((i) => keys[i]).filter((k) => !resting(source, k, now))
 }
 
+// restingSaid is why a source with every key resting isn't asked, and when it is again
+function restingSaid(source, now) {
+  const [first] = (source.keys.length ? source.keys : [""]).map((k) => resting(source, k, now)).filter(Boolean).sort((a, b) => a.until - b.until)
+  const at = new Date(first.until)
+  const clock = [at.getHours(), at.getMinutes()].map((n) => String(n).padStart(2, "0")).join(":")
+  return `${source.keys.length ? "every key" : "its free search"} is resting after a refusal (${first.why}, until ${clock})`
+}
+
 // ---- asking one source --------------------------------------------------------
 
 export class Refused extends Error {
@@ -171,9 +179,10 @@ async function legacyJSON(v, res, signal) {
 // else (no answer in time, 5xx, a reply it can't read) isn't the key's
 // doing, and no other key is tried
 export async function askSource(source, query, n, signal, fetchImpl = fetch, now = Date.now) {
+  if (source.missingKey) throw new Error("its key isn't saved in magpie yet")
   const v = VENDORS[source.vendor]
   const keys = keysInTurn(source, now())
-  if (keys.length === 0) throw new Error("every key is resting after a refusal")
+  if (keys.length === 0) throw new Error(restingSaid(source, now()))
   if (typeof v.execute === "function") return askedByHook(source, keys, query, n, signal, fetchImpl, now)
   let last
   for (const key of keys) {
@@ -387,19 +396,31 @@ async function askBefore(source, query, n, perSourceMs, { deadline, signal: pare
   }
 }
 
-export async function mixSearch({
-  query, count, sources: listed, width = 2, order = "listed", perSourceMs = 10_000,
-  signal, fetchImpl = fetch, now = Date.now, random = Math.random, log, startedAt = performance.now(),
-}) {
+// searchBudget is the time one search may take: a signal every slot shares,
+// and why it is over, if it is. end() lets its timer go.
+function searchBudget(signal, startedAt) {
   const deadline = startedAt + SEARCH_MS
   // Timer callbacks and performance.now() can disagree by a fraction of a
   // millisecond. Once the shared timer fires, no slot can start a replacement.
   const limit = new AbortController()
-  const budget = { deadline, signal: signal ? AbortSignal.any([signal, limit.signal]) : limit.signal }
-  const stopped = () => {
-    if (signal?.aborted) return "search cancelled"
-    if (limit.signal.aborted || performance.now() >= deadline) return "search time limit reached"
+  const timer = setTimeout(() => limit.abort(), Math.max(0, Math.ceil(deadline - performance.now())))
+  return {
+    deadline,
+    signal: signal ? AbortSignal.any([signal, limit.signal]) : limit.signal,
+    stopped() {
+      if (signal?.aborted) return "search cancelled"
+      if (limit.signal.aborted || performance.now() >= deadline) return "search time limit reached"
+    },
+    end: () => clearTimeout(timer),
   }
+}
+
+export async function mixSearch({
+  query, count, sources: listed, width = 2, order = "listed", perSourceMs = 10_000,
+  signal, fetchImpl = fetch, now = Date.now, random = Math.random, log, startedAt = performance.now(),
+}) {
+  const budget = searchBudget(signal, startedAt)
+  const { stopped } = budget
   const sources = order === "random" ? shuffled(listed, random) : listed
   const n = countOf(count)
   const started = now()
@@ -430,11 +451,10 @@ export async function mixSearch({
     }
   }
   const w = Math.max(1, Math.min(Math.trunc(Number(width)) || 2, sources.length))
-  const timer = setTimeout(() => limit.abort(), Math.max(0, Math.ceil(deadline - performance.now())))
   try {
     await Promise.all(Array.from({ length: w }, slot))
   } finally {
-    clearTimeout(timer)
+    budget.end()
   }
   const lists = found.filter(Boolean)
   const pages = interleave(lists, n)
@@ -446,4 +466,39 @@ export async function mixSearch({
     return []
   }
   throw new Error(asked.map((a) => `${a.source}: ${a.error ?? "found nothing"}`).join("; "))
+}
+
+// ---- magpie's Test button -------------------------------------------------------
+
+// isTest tells the search magpie's Test sends (Settings › Models › Web search,
+// and Quick check): "magpie", one page. A mix that answers says nothing of its
+// other sources, so a test asks each of them.
+export const isTest = ({ query, count }) => query === "magpie" && Number(count) === 1
+
+// testEach asks every source once, together. With pages from all of them it is
+// a search that worked; else its error names each source and how it did.
+export async function testEach({ query, sources, perSourceMs = 10_000, signal, fetchImpl = fetch, now = Date.now, log, startedAt = performance.now() }) {
+  const budget = searchBudget(signal, startedAt)
+  const allKeys = sources.flatMap((s) => s.keys)
+  const started = now()
+  let asked
+  try {
+    asked = await Promise.all(sources.map(async (source) => {
+      const t0 = now()
+      const done = (r) => ({ source: source.label, ms: now() - t0, ...r })
+      try {
+        const pages = await askBefore(source, query, 1, perSourceMs, budget, fetchImpl, now)
+        return [done({ pages: pages.length }), pages]
+      } catch (e) {
+        return [done({ error: budget.stopped() ?? hide(e?.message ?? e, "", allKeys) }), []]
+      }
+    }))
+  } finally {
+    budget.end()
+  }
+  log?.({ at: new Date(started).toISOString(), test: true, count: 1, width: sources.length, ms: now() - started, asked: asked.map(([a]) => a), merged: Math.min(1, asked.flatMap(([, p]) => p).length) })
+  const name = (i) => sources[i].name + sources[i].label.slice(sources[i].vendor.length)
+  const failed = asked.flatMap(([a], i) => (a.pages ? [] : [`✗ ${name(i)}: ${a.error ?? "found nothing"}`]))
+  if (!failed.length) return asked[0][1]
+  throw new Error([...failed, ...asked.flatMap(([a], i) => (a.pages ? [`✓ ${name(i)}`] : []))].join(" · "))
 }

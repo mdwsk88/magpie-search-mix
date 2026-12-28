@@ -1,12 +1,13 @@
 {
   "name": "magpie-search-mix",
-  "version": "0.4.0",
-  "description": "Mixes two search APIs for the AI: more accurate than one. Try DeepSeek + Tavily or You.com.",
+  "version": "0.5.0",
+  "description": "Asks two search APIs at once and merges the results. Pick them on its page.",
   "type": "module",
   "main": "index.js",
   "files": [
     "index.js",
     "src/",
+    "page/",
     "README.md",
     "README.zh-CN.md",
     "LICENSE"
@@ -38,11 +39,28 @@
   },
   "magpie": {
     "name": "magpie-search-mix",
+    "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyMCAyMCI+PHJlY3Qgd2lkdGg9IjIwIiBoZWlnaHQ9IjIwIiByeD0iNC42IiBmaWxsPSIjNGY0NmU1Ii8+PGcgdHJhbnNmb3JtPSJ0cmFuc2xhdGUoMTAgMTApIHNjYWxlKC44MikgdHJhbnNsYXRlKC0xMC4yIC05LjYpIiBmaWxsPSJub25lIiBzdHJva2U9IiNmZmYiIHN0cm9rZS13aWR0aD0iMS43IiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiPjxjaXJjbGUgY3g9IjcuNCIgY3k9IjkiIHI9IjQuNCIvPjxjaXJjbGUgY3g9IjExLjYiIGN5PSI5IiByPSI0LjQiLz48cGF0aCBkPSJtMTQuOCAxMi4yIDIuNyAyLjciLz48L2c+PC9zdmc+",
     "summary": {
-      "en": "Mixes two search APIs for the AI: more accurate than one. Try DeepSeek + Tavily or You.com.",
-      "zh": "混合搜索：同时问两家搜索 API，比只用一家更准。如 DeepSeek 搭配 Tavily 或 You.com。"
+      "en": "Asks two search APIs at once and merges the results. Pick them on its page.",
+      "zh": "混合搜索：同时问两家搜索 API，合并结果。在侧栏页面里选来源，不用手写配置。"
     },
+    "page": {
+      "title": "Search Mix",
+      "titles": {
+        "zh": "混合搜索"
+      },
+      "file": "page/index.html",
+      "icon": "page/icon.svg"
+    },
+    "permissions": [
+      "providers:list"
+    ],
     "options": {
+      "sources": [
+        "deepseek",
+        "you",
+        "tavily"
+      ],
       "width": 2,
       "order": "listed",
       "perSourceSeconds": 10,
@@ -50,6 +68,7 @@
     }
   },
   "scripts": {
-    "test": "bun test"
+    "test": "bun test",
+    "page": "bun scripts/build-page.js"
   }
 }

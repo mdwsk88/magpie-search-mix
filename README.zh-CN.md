@@ -4,6 +4,10 @@
 
 给 [magpie](https://github.com/yetone/magpie) 加一个联网搜索 API：一次同时问两家（或更多）搜索 API，把它们找到的网页一起交给智能体。各家结果交替排列，几家都找到的同一网页只留一条。
 
+在 magpie 侧栏的页面里选来源、调顺序，密钥交给 magpie 保存，不用手写配置。
+
+![混合搜索页面](https://raw.githubusercontent.com/mdwsk88/magpie-search-mix/main/docs/page.zh-CN.png)
+
 两家混合往往比只用一家更准：比如 DeepSeek 找中文网页可能更好，Tavily 或 You.com 找其他网页可能更好。在[一次小规模测试](#最多给几条)里，DeepSeek 和 You.com 交替的得分比只用其中任何一家都高。
 
 这是 mdwsk88 写的非官方社区插件，不属于 magpie。
@@ -66,7 +70,34 @@ magpie plugin add github:mdwsk88/magpie-search-mix
 
 ## 配置
 
-在 magpie 的 **设置 › 模型 › 联网搜索** 里添加 **magpie-search-mix**，排到第一位，在它的密钥栏里写上来源，用 `+` 连接：
+### 1. 选来源
+
+安装后，magpie 侧栏的 **插件** 分组里会多出 **混合搜索**（用顶部导航栏时，它在 **插件** 旁边）。
+
+点一个常用组合，或者用 **添加来源** 自己挑，至少两家。拖动每行左边的手柄调整顺序，也可以选中手柄后按上下方向键。「候补」以上的来源每次都问；以下的只在前面有一家失败或没结果时顶上。改完点 **保存**。
+
+每行右边的设置里，可以把地址换成你自己的中转或网关。You.com、Parallel 这类不用密钥的来源，也可以改用自己的密钥。
+
+### 2. 填密钥
+
+来源都不需要密钥时，跳过这一步。
+
+在页面里保存来源后，打开 **供应商 › 添加供应商**，在 **来自插件** 里选 **Search Mix API keys**。magpie 会逐家询问密钥，并保存在它自己的登录文件里。magpie 把这一步叫「登录」，其实只是填密钥，不用注册账号。填好之前，magpie 会跳过 magpie-search-mix，用列表里的下一个搜索 API。
+
+- 同一家有多把密钥时，用 `|` 分开填。它们轮流使用，被拒的先暂停。
+- 以前在密钥栏里写过组合串的，把整串粘贴进第一个框，一次填完。要在页面里保存来源之前，先到 **设置 › 模型 › 联网搜索** 那一行复制它：保存后，那里就不显示密钥栏了。
+- 要更换或补填时，点 **供应商 › Search Mix API keys › 重新登录**，只填要改的，其他留空就会保留。
+- 账号名列出了各家来源，还没有密钥的前面标着 ✗。
+
+### 3. 启用和测试
+
+在 **设置 › 模型 › 联网搜索** 里添加 **magpie-search-mix**，拖到第一位。
+
+点它那一行的 **测试**，插件会向每一家各搜一次。都正常时显示用时；有问题时写明是哪一家、什么原因，例如 `✗ You.com: 429 (rate limited) · ✓ DeepSeek · ✓ Tavily`。
+
+### 写在密钥栏里
+
+也可以不用页面，把来源和密钥写进 magpie-search-mix 的密钥栏，用 `+` 连接。在 magpie 里关闭了 **订阅账号** 时不能登录，需要密钥的来源只能用这种写法。
 
 ```text
 deepseek=sk-…+you+tavily=tvly-…
@@ -78,6 +109,8 @@ deepseek=sk-…+you+tavily=tvly-…
 magpie search add magpie-search-mix:mix 'deepseek=sk-…+you+tavily=tvly-…'
 magpie search move magpie-search-mix:mix 1
 ```
+
+页面里保存过来源后，就以页面为准，密钥栏的内容留着不用。在页面里移除全部来源再保存，就改回密钥栏。
 
 密钥栏按提问顺序写来源（`order` 选项设为 `"random"` 时除外），来源之间用 `+` 连接。每个来源的写法：
 
@@ -99,18 +132,23 @@ magpie search move magpie-search-mix:mix 1
 
 写错时，报错只说第几个来源错在哪里，不显示你填的内容，以免把密钥带进日志。开头、结尾或连续的 `+` 也算写错。
 
-密钥仍由 magpie 保管，界面上打码显示。插件只把每把密钥发给它对应的搜索 API，或你为这个来源设置的地址，不读 magpie 的任何文件。
+### 密钥去哪里
+
+两种写法的密钥都由 magpie 保管。插件只把每把密钥发给它对应的搜索 API，或你为这个来源设置的地址，不读 magpie 的任何文件。页面看不到密钥，也不联网：它能读到的只有插件自己的选项，和供应商的名称（用来判断有没有登录）。
 
 ## 选项
 
+前四项在页面里就能改。也可以用命令行，它会替换全部选项，所以要把想保留的一起写上：
+
 ```sh
-magpie plugin options magpie-search-mix '{"width": 3}'
+magpie plugin options magpie-search-mix '{"sources": ["deepseek", "you", "tavily"], "width": 3}'
 ```
 
 | 选项 | 默认 | 含义 |
 |---|---|---|
+| `sources` | 无 | 页面里选的来源，例如 `["deepseek", "you", {"api": "searxng", "url": "https://searx.example.com"}]`。不用密钥的来源加上 `"key": true`，就改用自己的密钥。选项是明文显示的，不要把密钥写在这里 |
 | `width` | `2` | 同时问几个来源 |
-| `order` | `"listed"` | 问来源的顺序：`"listed"` 按密钥栏里写的顺序；`"random"` 每次搜索先随机打乱。`{"width": 1, "order": "random"}` 就是每次随机问一家，失败时由下一家顶上 |
+| `order` | `"listed"` | 问来源的顺序：`"listed"` 按列出的顺序；`"random"` 每次搜索先随机打乱。`{"width": 1, "order": "random"}` 就是每次随机问一家，失败时由下一家顶上 |
 | `perSourceSeconds` | `10` | 每个来源最多等几秒，超时由下一个顶上；整次搜索最多 25 秒 |
 | `logDir` | 无 | 写日志的文件夹（`search-mix.jsonl`）：每个来源的用时、条数或错误；不记查询词和密钥 |
 
@@ -151,7 +189,7 @@ magpie search mix off
 
 - 同时只问 `width` 个来源（默认 2 个），其余的只在有来源失败时顶上。所以混合三家或更多时，它每次搜索问的 API 比 magpie 自带模式少（自带模式每次都问所有参与混合的 API）；
 - 给出的结果不超过这次搜索要的条数；
-- 来源和密钥都写在插件自己的密钥栏里，不用在 magpie 的列表里逐个配置。
+- 来源在插件自己的页面里选，不用在 magpie 的列表里逐个配置。
 
 如果你的 magpie 已经有自带的混合模式，又用不着这几点，建议先试自带的。
 
@@ -159,7 +197,7 @@ magpie search mix off
 
 ## 费用
 
-每次搜索会在每个被问到的来源各花一次：默认两家，某家失败由下一家顶上时会更多。请查看各家的价格和免费额度。
+每次搜索会在每个被问到的来源各花一次：默认两家，某家失败由下一家顶上时会更多。点 **测试** 时每一家都会搜一次。请查看各家的价格和免费额度。
 
 ## 开发
 
@@ -170,8 +208,8 @@ SEARCH_MIX_SOURCES='you+tavily=tvly-…' bun scripts/try.js "一个问题"
 
 `scripts/try.js` 用真实接口跑一次搜索，打印每个来源的情况和合并后的结果，不打印密钥。
 
-要增加一个搜索 API，在 `src/vendors.js` 里加一项（怎么问、怎么读回复），并在 `test/vendors.test.js` 里补测试。自带整套请求的源写进 `src/vendors-rest.js`；走 MCP 的源写进 `src/vendors-mcp.js`，用的是 `src/mcp.js` 里的客户端。它们的测试分别是 `test/vendors-rest.test.js` 和 `test/vendors-mcp.test.js`。
+要增加一个搜索 API，在 `src/vendors.js` 里加一项（怎么问、怎么读回复），并在 `test/vendors.test.js` 里补测试，再运行 `bun run page` 更新页面里的来源名单。自带整套请求的源写进 `src/vendors-rest.js`；走 MCP 的源写进 `src/vendors-mcp.js`，用的是 `src/mcp.js` 里的客户端。它们的测试分别是 `test/vendors-rest.test.js` 和 `test/vendors-mcp.test.js`。
 
 ## 许可证
 
-MIT。`test/fixtures/` 里是 magpie 自己测试用的示例回复，按 magpie 的 MIT 许可证使用（见 `test/fixtures/NOTICE.md`）。
+MIT。`test/fixtures/` 里是 magpie 自己测试用的示例回复，按 magpie 的 MIT 许可证使用（见 `test/fixtures/NOTICE.md`）。页面里的图标来自 lobe-icons 和 simple-icons（见 `page/NOTICE.md`）。

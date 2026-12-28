@@ -17,9 +17,23 @@ const TOKEN = /^([a-z][a-z0-9-]*)(?:=([^@]*))?(?:@(.+))?$/i
 
 export class ConfigError extends Error {}
 
-const ids = () => Object.keys(VENDORS).join(", ")
+export const ids = () => Object.keys(VENDORS).join(", ")
 
 export const HOW = 'join sources with "+" in one field, without spaces, commas or semicolons'
+
+// baseURL reads a source's own address: { url } without its closing slash, ""
+// for none, or { error } saying what is wrong with it, never the address.
+export function baseURL(text) {
+  const raw = String(text ?? "").trim()
+  if (!raw) return { url: "" }
+  let u
+  try {
+    u = new URL(raw)
+  } catch {}
+  if (!u || (u.protocol !== "http:" && u.protocol !== "https:") || !u.host) return { error: "its address isn't an http:// or https:// URL" }
+  if (u.search || u.hash) return { error: "give its base URL alone, without ?query or #fragment" }
+  return { url: u.href.replace(/\/+$/, "") }
+}
 
 // parseSources reads the key field into [{ vendor, name, keys, url, label }].
 // What is wrong is said by place and API, never by a key.
@@ -52,21 +66,10 @@ export function parseSources(text) {
     }
     const v = VENDORS[vendor]
     const keys = (m[2] ?? "").split("|").map((k) => k.trim()).filter(Boolean)
-    let url = (m[3] ?? "").trim()
-    if (url) {
-      let u
-      try {
-        u = new URL(url)
-      } catch {}
-      if (!u || (u.protocol !== "http:" && u.protocol !== "https:") || !u.host) {
-        errors.push(`${at} (${vendor}): its address isn't an http:// or https:// URL`)
-        return
-      }
-      if (u.search || u.hash) {
-        errors.push(`${at} (${vendor}): give its base URL alone, without ?query or #fragment`)
-        return
-      }
-      url = u.href.replace(/\/+$/, "")
+    const { url, error } = baseURL(m[3])
+    if (error) {
+      errors.push(`${at} (${vendor}): ${error}`)
+      return
     }
     if (!keys.length && !v.keyOptional) {
       errors.push(`${at}: ${vendor} needs its key, as ${vendor}=<key>`)
