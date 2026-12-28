@@ -82,11 +82,11 @@ The settings at the right of a row take an address of your own, such as a relay 
 
 Skip this when none of the sources needs a key.
 
-Open **Providers › Add a provider** and pick **Search Mix** under **From plugins**. magpie asks for one key after another and keeps them in its own sign-in file. Until then it passes magpie-search-mix by and asks the next search API in its list.
+Once the sources are saved on the page, open **Providers › Add a provider** and pick **Search Mix API keys** under **From plugins**. magpie asks for one key after another and keeps them in its own sign-in file. It calls this signing in, but there is no account to make: only keys are typed. Until then it passes magpie-search-mix by and asks the next search API in its list.
 
 - Several keys for one source are split by `|`. They are used in turn, and one that is refused rests.
 - A key field you wrote before can be pasted whole into the first box, which answers for every source. Copy it from its row in **Settings › Models › Web search** before you save sources on the page: the row doesn't show it afterwards.
-- To change or add a key, press **Providers › Search Mix › Sign in again**, type that one and leave the others empty to keep them.
+- To change or add a key, press **Providers › Search Mix API keys › Sign in again**, type that one and leave the others empty to keep them.
 - The account is named for its sources. One still without a key has ✗ before its name.
 
 ### 3. Turn it on and test it

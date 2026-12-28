@@ -170,7 +170,7 @@ svg { display: block; flex: none; }
   .row.pick .who { flex-basis: 100%; }
   .keys { flex-wrap: wrap; row-gap: 9px; padding-bottom: 12px; }
   .keys .who { flex-basis: 70%; }
-  .way { margin-left: 22px; justify-content: flex-start; }
+  .way { max-width: calc(100% - 22px); margin-left: 22px; justify-content: flex-start; }
   .fields { margin-left: 12px; }
   .err { padding-left: 14px; }
   .presets { grid-template-columns: minmax(0, 1fr); }

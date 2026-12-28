@@ -103,18 +103,19 @@ function pastedMix(answers) {
 
 const hostOf = (url) => (url ? ` (${new URL(url).host})` : "")
 
-// keysSignIn is the sign-in that asks the keys of sources: magpie's auth and
-// provider hooks for PROVIDER, which has no models. It is there before any
-// source is chosen too: magpie's window learns what a plugin signs in to as it
-// starts, and the plugin's sheet, opened from the page, offers only that.
-export function keysSignIn(sources = []) {
+// keysSignIn is where the keys of sources are typed: magpie's auth and
+// provider hooks for PROVIDER, which has no models. No hooks when no source
+// needs a key: magpie lists the place among the providers to add, and whoever
+// opened it there would be told of a failed sign-in with nothing to type.
+export function keysSignIn(sources) {
   const asked = sources.filter((s) => s.needsKey)
+  if (!asked.length) return {}
   // magpie doesn't hand a sign-in the account it replaces, only the list of
   // models does; kept to fill in what is left empty. undefined until asked.
   let last
   return {
     config: async (config) => {
-      config.provider = { ...config.provider, [PROVIDER]: { ...config.provider?.[PROVIDER], name: "Search Mix" } }
+      config.provider = { ...config.provider, [PROVIDER]: { ...config.provider?.[PROVIDER], name: "Search Mix API keys" } }
     },
     provider: {
       id: PROVIDER,
@@ -132,9 +133,7 @@ export function keysSignIn(sources = []) {
           type: "api",
           label: "Search Mix keys",
           labels: { zh: "Search Mix 的密钥" },
-          // a question never asked, when there is none: magpie asks for a key of
-          // its own where a way to sign in has no secret question
-          prompts: !asked.length ? [{ type: "password", key: "none", message: "", condition: () => false }] : asked.map((s, i) => {
+          prompts: asked.map((s, i) => {
             const step = asked.length > 1 ? `${i + 1}/${asked.length} · ` : ""
             return {
               type: "password",
@@ -145,8 +144,6 @@ export function keysSignIn(sources = []) {
             }
           }),
           async authorize(answers, ctx) {
-            if (!sources.length) return failed("choose the sources on the Search Mix page first, then save", "请先在侧栏的「混合搜索」页面选好来源并保存")
-            if (!asked.length) return failed("none of the sources needs a key", "选中的来源都不需要密钥")
             const before = ctx?.account ?? last
             const saved = readKeys(before?.key)
             const mix = pastedMix(answers)

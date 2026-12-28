@@ -34,7 +34,7 @@ export const SearchMix = async (_input, options = {}) => {
       if (sources.length < 2) throw new ConfigError(`magpie-search-mix needs at least two sources: ${HOW}`)
       return search({ query, count }, ctx, sources, startedAt)
     }
-    return { search: { mix }, ...keysSignIn() }
+    return { search: { mix } }
   }
 
   // magpie asks an API with "auth" only once it is signed in to, so a mix that

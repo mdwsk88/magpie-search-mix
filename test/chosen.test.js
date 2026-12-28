@@ -116,14 +116,11 @@ describe("the keys, typed in magpie's sign-in", () => {
     expect((await signIn(hooks, {})).result).toEqual({ type: "failed", error: "no key was typed for DeepSeek, Tavily, Tavily · 没有填写密钥" })
   })
 
-  test("with nothing to ask for, it says why and asks nothing", async () => {
-    for (const [hooks, why] of [[keysSignIn(), "choose the sources on the Search Mix page first"], [keysSignIn(chosenSources({ sources: ["you", "parallel"] }).sources), "none of the sources needs a key"]]) {
-      // as magpie's host tells a way that asks its own key from one it asks for
-      expect(hooks.auth.methods[0].prompts.some((p) => p.type === "password")).toBe(true)
-      const { asked, result } = await signIn(hooks, {})
-      expect(asked).toEqual([])
-      expect(result.error).toContain(why)
-    }
+  test("it is named for the keys it asks, and not there when there are none to ask", async () => {
+    const config = {}
+    await signInOf().config(config)
+    expect(config.provider[PROVIDER].name).toBe("Search Mix API keys")
+    expect(keysSignIn(chosenSources({ sources: ["you", "parallel"] }).sources)).toEqual({})
   })
 
   test("a source moved to another address isn't given the old address's key", () => {
@@ -140,18 +137,18 @@ describe("the plugin, with sources chosen on the page", () => {
   const asking = (sources, options = {}) => SearchMix({}, { sources, ...options })
   const account = (keys) => ({ getAuth: async () => ({ type: "api", key: JSON.stringify(keys) }) })
 
-  test("a search asks for the sign-in only when a source needs a key; the sign-in itself is always there", async () => {
+  test("there is a place for keys only once a source chosen on the page needs one", async () => {
     const keyed = await asking(["deepseek", "you"])
     expect(keyed.search.mix.auth).toBe(PROVIDER)
     expect(keyed.auth.provider).toBe(PROVIDER)
     const free = await asking(["you", "parallel"])
     expect(free.search.mix.auth).toBeUndefined()
     expect(free.search.mix.keyOptional).toBe(true)
-    expect(free.auth.provider).toBe(PROVIDER)
+    expect(Object.keys(free)).toEqual(["search"])
     const field = await SearchMix({}, { width: 2 })
     expect(field.search.mix.keyOptional).toBe(false)
     expect(field.search.mix.auth).toBeUndefined()
-    expect(field.auth.provider).toBe(PROVIDER)
+    expect(Object.keys(field)).toEqual(["search"])
   })
 
   test("each key goes to its own API and address", async () => {
