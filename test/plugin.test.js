@@ -95,6 +95,24 @@ test("it reads no file of magpie's: its sources and keys come only from its key 
   }
 })
 
+test("invalid fields stop before fetch and give safe guidance, including for a single source", async () => {
+  const { SearchMix } = await import("../index.js")
+  const mix = (await SearchMix({})).search.mix
+  let calls = 0
+  globalThis.fetch = async () => { calls++; throw new Error("unexpected request") }
+  for (const key of ["", ";;", "you", "you++parallel", "HiddenProbe", "you+HiddenProbe%2Fdata",
+    "you+HiddenProbe=tavily", "tavily=HiddenProbe+HiddenTail", "you@ftp://HiddenProbe.invalid",
+    "tavily=HiddenProbe@https://relay.invalid/?x=HiddenTail+you", "you+brave"]) {
+    const e = await mix.execute({ query: "SyntheticProbe", key }).catch((reason) => reason)
+    expect(e).toBeInstanceOf(ConfigError)
+    expect(e.message).not.toMatch(/hidden|synthetic|%2f|relay\.invalid/i)
+    expect(e.message).toContain('join sources with "+"')
+    expect(e.message).toContain("commas")
+    expect(e.status).toBeUndefined()
+  }
+  expect(calls).toBe(0)
+})
+
 test("its version is the package's", () => {
   expect(VERSION).toBe(JSON.parse(readFileSync(join(root, "package.json"), "utf8")).version)
 })

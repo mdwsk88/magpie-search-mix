@@ -16,7 +16,7 @@ When an agent searches through magpie (Claude Code's WebSearch, Codex's web_sear
 
 1. It asks the first two of its sources at once.
 2. A source that fails, finds nothing, takes longer than 10 seconds, or has every key resting after a refusal gives its place to the next source that hasn't been asked yet.
-3. It takes the pages in turn: each source's first, then each one's second, and so on. A page two sources found is kept once (by its address), up to the number of pages the search asked for.
+3. It takes the pages in turn: each source's first, then each one's second, and so on. A page two sources found is kept once (by its address, tracking parts such as `utm_*`, `gclid` and `fbclid` aside), up to the number of pages the search asked for.
 
 If every source finds nothing, it returns no pages. If every source fails, it fails. Either way magpie goes on to the next search API in its list, so keep your usual APIs below it as a fallback.
 
@@ -97,6 +97,8 @@ The key field holds the sources in the order they are asked (unless the `order` 
 
 Use `+` between sources, not spaces, commas or semicolons: magpie splits a key field at those into several keys and hands a search API one of them per search. If the plugin is handed a single source, it says so in magpie's request log rather than search with it.
 
+An error about the key field names the source by its position and says what is wrong, never what was typed there, so a misplaced key stays out of the logs. A leading, trailing or doubled `+` is an error too.
+
 The keys stay in magpie's own key store, masked in its window. The plugin sends each key only to its own API, or to the address you set for that source. It reads no file of magpie's.
 
 ## Options
@@ -109,10 +111,14 @@ magpie plugin options magpie-search-mix '{"width": 3}'
 |---|---|---|
 | `width` | `2` | how many sources are asked at once |
 | `order` | `"listed"` | the order the sources are asked in: `"listed"`, as written in the key field; `"random"`, shuffled anew for each search. `{"width": 1, "order": "random"}` asks one source at random each time, the next taking its place if it fails |
-| `perSourceSeconds` | `10` | how long a source is waited for before the next one takes its place |
+| `perSourceSeconds` | `10` | how long a source is waited for before the next one takes its place; a whole search takes 25 seconds at most |
 | `logDir` | none | a folder to log each search to (`search-mix.jsonl`): each source's time, pages or error. Never the query or a key |
 
+**A search takes 25 seconds at most.** All the sources, stand-ins and further keys share that time. When it is up, no other source is asked and the pages found so far are returned; only a search with none fails. magpie waits 30 seconds for an attempt, which leaves a few to merge and return. A timeout alone doesn't rest a key.
+
 Each JSON reply can be up to 10 MiB. For MCP event streams the same limit applies to the bytes read through the matching event. If a successful HTTP reply exceeds the limit, the plugin tries the next source. An HTTP refusal still rests the key even if its body is too large to read.
+
+A query longer than an API takes is cut to its limit: DeepSeek 128 characters, Doubao 100, Zhipu 70, You.com's free search and Brave 50 words and 400 characters.
 
 Diagnostics use local explanations and recognized error codes. They omit the upstream error message and raw response body.
 
@@ -134,7 +140,7 @@ With only 6 pages, a third source mostly pushes out good pages of the first two,
 
 ## magpie's own mix mode
 
-magpie v0.1.3199 and later can mix the search APIs set up in its own Web search list, from [yetone/magpie#2845](https://github.com/yetone/magpie/issues/2845). It is off by default and set from a terminal only:
+magpie v0.1.3199 and later can mix the search APIs set up in its own Web search list, from [yetone/magpie#2845](https://github.com/yetone/magpie/issues/2845). It is off by default. To mix every enabled search API, set **Ask the search APIs** to **All at once** in **Settings › Models › Advanced**. To mix only some of them, or to turn it off, use a terminal:
 
 ```sh
 magpie search mix deepseek,you,tavily
@@ -148,6 +154,8 @@ It asks all the APIs it mixes at once and gives the agent up to twice the search
 - Its sources and their keys are written in its own key field, not set up one by one in magpie's list.
 
 If your magpie has its own mix mode and you don't need these, try that first.
+
+Don't run both. With this plugin, leave **Ask the search APIs** on **In order**: **All at once** asks the plugin and the other APIs in the list together, so an API that is also one of the plugin's sources is asked twice.
 
 ## Costs
 

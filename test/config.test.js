@@ -36,7 +36,8 @@ describe("the key field", () => {
     }
     expect(err).toBeInstanceOf(ConfigError)
     expect(err.status).toBeUndefined()
-    expect(err.message).toContain('source 1: no search API "bing"')
+    expect(err.message).toContain("source 1: unknown search API (one of tavily, brave,")
+    expect(err.message).not.toContain("bing")
     expect(err.message).toContain("source 2: tavily needs its key")
     expect(err.message).toContain("source 3: searxng needs its address")
     expect(err.message).toContain("source 4 (you): its address isn't an http:// or https:// URL")
@@ -47,6 +48,39 @@ describe("the key field", () => {
 
   test("an empty field says how to write one", () => {
     expect(() => parseSources("  ")).toThrow(/join sources with "\+"/)
+  })
+
+  test("only known API names can reach diagnostics, even after a split or a reversed assignment", () => {
+    for (const [input, at] of [
+      ["HiddenValue-42", 1],
+      ["you+HiddenValue-42=tavily", 2],
+      ["tavily=partOne+HiddenValue-42+you", 2],
+      ["you+constructor=value", 2],
+    ]) {
+      let error
+      try { parseSources(input) } catch (e) { error = e }
+      expect(error).toBeInstanceOf(ConfigError)
+      expect(error.message).toContain(`source ${at}: unknown search API`)
+      expect(error.message.toLowerCase()).not.toMatch(/hiddenvalue|partone|constructor/)
+      expect(error.status).toBeUndefined()
+    }
+  })
+
+  test("empty + segments and separator-only input are configuration errors with positions", () => {
+    for (const [input, at] of [["+", 1], [";,", 1], ["+you", 1], ["you+", 2], ["you+ +parallel", 2]]) {
+      expect(() => parseSources(input)).toThrow(`source ${at}: empty source`)
+    }
+  })
+
+  test("a legacy list keeps its order, key pools, duplicate gateways and optional keys", () => {
+    const old = "You + TAVILY=first==|second@https://a.example/v1/ + tavily=third@https://b.example/ ; you, parallel"
+    expect(parseSources(old).map(({ label, url, keys }) => [label, url, keys])).toEqual([
+      ["you", "", []],
+      ["tavily", "https://a.example/v1", ["first==", "second"]],
+      ["tavily#2", "https://b.example", ["third"]],
+      ["you#2", "", []],
+      ["parallel", "", []],
+    ])
   })
 
   test("spaces, semicolons and commas are read as + too (scripts/try.js); in magpie they never reach it", () => {
