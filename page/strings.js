@@ -54,7 +54,7 @@ globalThis.mixStrings = {
   keysNewHint: ["按右边的路径重新登录，已有的留空就会保留", "Sign in again there. Leave the ones you have empty to keep them"],
   keysTyped: ["已填好", "Done"],
   keysSaved: ["密钥由 Magpie 保存", "magpie keeps the keys"],
-  keysSavedHint: ["要补填或更换某一家，按右边的路径重新登录，其他的留空", "To add or change one, sign in again there and leave the others empty"],
+  keysSavedHint: ["要补填或更换某一家，按右边的路径重新登录，其他的留空。哪一家还缺密钥，「测试」会指出", "To add or change one, sign in again there and leave the others empty. Test names a source still without one"],
   providers: ["供应商", "Providers"],
   addProvider: ["添加供应商", "Add a provider"],
   searchMix: ["Search Mix", "Search Mix"],

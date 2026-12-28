@@ -70,7 +70,8 @@ describe("the keys, typed in magpie's sign-in", () => {
 
   test("only sources that need a key are asked, one at a time, unseen", async () => {
     const { asked, result } = await signIn(signInOf(), { deepseek: "sk-1", tavily: "t-1 | t-2", "tavily@https://relay.example.com": "r-1" })
-    expect(asked.map((p) => [p.type, p.key])).toEqual([["password", "deepseek"], ["password", "tavily"], ["password", "tavily@https://relay.example.com"]])
+    expect(asked.map((p) => p.key)).toEqual(["deepseek", "tavily", "tavily@https://relay.example.com"])
+    expect(asked.every((p) => p.type === "password")).toBe(true)
     expect(asked[0].messages.zh).toBe("1/3 · DeepSeek 的密钥。以前填过的可以留空")
     expect(asked[2].message).toContain("Tavily (relay.example.com)")
     expect(result.type).toBe("success")
