@@ -80,8 +80,7 @@ export class Refused extends Error {
 const REFUSALS = new Set([401, 402, 403, 429, 432, 433])
 
 export function mask(key) {
-  if (!key) return ""
-  return key.length <= 8 ? "…" : `${key.slice(0, 4)}…${key.slice(-4)}`
+  return key ? "…" : ""
 }
 
 function escapeRegExp(s) {
@@ -235,7 +234,7 @@ async function askedByHook(source, keys, query, n, signal, fetchImpl, now) {
         continue
       }
       if (signal?.aborted) throw new Error("no answer in time")
-      throw new Error(unsay(e?.message ?? e, key))
+      throw new Error(gatewayBlind(unsay(e?.message ?? e, key), source))
     }
     rests.delete(keyID(source, key))
     if (!Array.isArray(pages)) throw new Error("unexpected reply: no pages")

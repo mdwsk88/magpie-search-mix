@@ -19,31 +19,38 @@ export class ConfigError extends Error {}
 
 const ids = () => Object.keys(VENDORS).join(", ")
 
-export const HOW = 'join sources with "+", e.g. deepseek=<key>+you+tavily=<key>'
+export const HOW = 'join sources with "+" in one field, without spaces, commas or semicolons'
 
 // parseSources reads the key field into [{ vendor, name, keys, url, label }].
 // What is wrong is said by place and API, never by a key.
 export function parseSources(text) {
   const raw = String(text ?? "").trim()
   if (!raw) {
-    throw new ConfigError(`no sources in magpie-search-mix's key field: ${HOW} (APIs: ${ids()})`)
+    throw new ConfigError(`no sources in magpie-search-mix's key field: ${HOW}`)
   }
   const sources = []
   const errors = []
   const seen = new Map()
-  raw.split(/[+\s;,]+/).filter(Boolean).forEach((token, i) => {
+  // Preserve explicit empty slots, but keep accepting lists from scripts/try.js.
+  const tokens = raw.split("+").flatMap((part) => {
+    const fields = part.split(/[\s;,]+/).filter(Boolean)
+    return fields.length ? fields : [""]
+  })
+  tokens.forEach((token, i) => {
     const at = `source ${i + 1}`
     const m = TOKEN.exec(token)
     if (!m) {
-      errors.push(`${at} isn't <api>[=<key>][@<url>]`)
+      errors.push(token ? `${at}: expected <api>[=<key>][@<url>]` : `${at}: empty source`)
       return
     }
     const vendor = m[1].toLowerCase()
-    const v = VENDORS[vendor]
-    if (!v) {
-      errors.push(`${at}: no search API "${vendor}" (one of ${ids()})`)
+    // A missing "=" or a "+" inside a key can put a secret in the API slot,
+    // so what is there is never said, only what could be.
+    if (!Object.hasOwn(VENDORS, vendor)) {
+      errors.push(`${at}: unknown search API (one of ${ids()})`)
       return
     }
+    const v = VENDORS[vendor]
     const keys = (m[2] ?? "").split("|").map((k) => k.trim()).filter(Boolean)
     let url = (m[3] ?? "").trim()
     if (url) {
@@ -73,6 +80,6 @@ export function parseSources(text) {
     seen.set(vendor, n)
     sources.push({ vendor, name: v.name, keys, url, label: n > 1 ? `${vendor}#${n}` : vendor })
   })
-  if (errors.length) throw new ConfigError(`magpie-search-mix's key field: ${errors.join("; ")}`)
+  if (errors.length) throw new ConfigError(`magpie-search-mix's key field: ${errors.join("; ")}. ${HOW}`)
   return sources
 }

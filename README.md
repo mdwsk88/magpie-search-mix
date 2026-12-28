@@ -97,6 +97,8 @@ The key field holds the sources in the order they are asked (unless the `order` 
 
 Use `+` between sources, not spaces, commas or semicolons: magpie splits a key field at those into several keys and hands a search API one of them per search. If the plugin is handed a single source, it says so in magpie's request log rather than search with it.
 
+An error about the key field names the source by its position and says what is wrong, never what was typed there, so a misplaced key stays out of the logs. A leading, trailing or doubled `+` is an error too.
+
 The keys stay in magpie's own key store, masked in its window. The plugin sends each key only to its own API, or to the address you set for that source. It reads no file of magpie's.
 
 ## Options
@@ -134,7 +136,7 @@ With only 6 pages, a third source mostly pushes out good pages of the first two,
 
 ## magpie's own mix mode
 
-magpie v0.1.3199 and later can mix the search APIs set up in its own Web search list, from [yetone/magpie#2845](https://github.com/yetone/magpie/issues/2845). It is off by default and set from a terminal only:
+magpie v0.1.3199 and later can mix the search APIs set up in its own Web search list, from [yetone/magpie#2845](https://github.com/yetone/magpie/issues/2845). It is off by default. To mix every enabled search API, set **Ask the search APIs** to **All at once** in **Settings › Models › Advanced**. To mix only some of them, or to turn it off, use a terminal:
 
 ```sh
 magpie search mix deepseek,you,tavily
@@ -148,6 +150,8 @@ It asks all the APIs it mixes at once and gives the agent up to twice the search
 - Its sources and their keys are written in its own key field, not set up one by one in magpie's list.
 
 If your magpie has its own mix mode and you don't need these, try that first.
+
+Don't run both. With this plugin, leave **Ask the search APIs** on **In order**: **All at once** asks the plugin and the other APIs in the list together, so an API that is also one of the plugin's sources is asked twice.
 
 ## Costs
 

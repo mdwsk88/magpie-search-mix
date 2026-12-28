@@ -257,6 +257,21 @@ describe("order", () => {
 })
 
 describe("redaction and abort preservation", () => {
+  test("even a numeric error code matching a key hides both ends in errors and logs", async () => {
+    const key = "824675359138"
+    const logs = []
+    const fetchImpl = async () => ok(JSON.stringify({ code: key }))
+    const source = S("anysearch", [key])
+    const err = await mixSearch({ query: "probe", sources: [source], fetchImpl, log: (e) => logs.push(e) }).catch((e) => e)
+    expect(err).toBeInstanceOf(Error)
+    expect(err.message).toContain("upstream error")
+    expect(logs).toHaveLength(1)
+    for (const text of [err.message, JSON.stringify(logs[0].asked[0].error)]) {
+      expect(text).not.toContain(key.slice(0, 4))
+      expect(text).not.toContain(key.slice(-4))
+    }
+  })
+
   test("logs and final errors never leak encoded keys, truncated/normalized queries, or session IDs", async () => {
     const serpKey = "sp+secret/key=123 456"
     const serpEnc = encodeURIComponent(serpKey)

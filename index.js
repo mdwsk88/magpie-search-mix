@@ -24,7 +24,7 @@ export const SearchMix = async (_input, options = {}) => {
           const sources = parseSources(key)
           // one source is what magpie hands over when the sources were split
           // by spaces or commas: magpie takes those as several keys, one a search
-          if (sources.length < 2) throw new ConfigError(`magpie-search-mix got one source (${sources[0].label}), so it has nothing to mix: ${HOW}`)
+          if (sources.length < 2) throw new ConfigError(`magpie-search-mix needs at least two sources: ${HOW}`)
           return mixSearch({ query, count, sources, width, order, perSourceMs, signal: ctx?.abort, log })
         },
       },
