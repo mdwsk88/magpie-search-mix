@@ -16,7 +16,7 @@ When an agent searches through magpie (Claude Code's WebSearch, Codex's web_sear
 
 1. It asks the first two of its sources at once.
 2. A source that fails, finds nothing, takes longer than 10 seconds, or has every key resting after a refusal gives its place to the next source that hasn't been asked yet.
-3. It takes the pages in turn: each source's first, then each one's second, and so on. A page two sources found is kept once (by its address), up to the number of pages the search asked for.
+3. It takes the pages in turn: each source's first, then each one's second, and so on. A page two sources found is kept once (by its address, tracking parts such as `utm_*`, `gclid` and `fbclid` aside), up to the number of pages the search asked for.
 
 If every source finds nothing, it returns no pages. If every source fails, it fails. Either way magpie goes on to the next search API in its list, so keep your usual APIs below it as a fallback.
 
