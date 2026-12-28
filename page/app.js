@@ -1,17 +1,15 @@
 // Draws the page. The draft is edited here and saved to the plugin's options
-// with Save, all at once: each save has magpie start its plugins again. Keys
-// are never typed or seen here; magpie's own sign-in asks for them.
+// with Save, all at once: each save has magpie start its plugins again. A key
+// saved before is never shown, only that there is one.
 (() => {
   "use strict"
   const { mixCatalog: catalog, mixLogos: logos, mixStrings: words, mixModel: model } = globalThis
-  const PLUGIN = "magpie-search-mix"
   const app = document.getElementById("app")
   const calm = matchMedia("(prefers-reduced-motion: reduce)")
 
   let lang = 1
   let saved // the draft as magpie has it
   let draft
-  let typed // the sources taken to have their key saved; undefined until magpie has the sign-in
   let saving = false
   let trouble = ""
   let done = 0
@@ -201,30 +199,43 @@
     })
     const num = h("span", { class: "num", "aria-hidden": "true" })
     const host = h("span", { class: "host" })
-    const tag = h("span", { class: "tag" })
+    const tag = button("tag", () => open(true, true))
     const gear = h("button", { type: "button", class: "ib", title: t("settings", { name }), "aria-label": t("settings", { name }), "aria-expanded": "false", click: () => open(!el.classList.contains("open")) }, icon("tune", 15))
     const off = h("button", { type: "button", class: "ib", title: t("remove", { name }), "aria-label": t("remove", { name }), click: () => remove(row) }, icon("close", 15))
 
-    const id = "url-" + Math.random().toString(36).slice(2, 8)
+    const id = Math.random().toString(36).slice(2, 8)
+    const key = h("input", {
+      id: "key-" + id, type: "password", autocomplete: "off", autocapitalize: "none", spellcheck: "false", dir: "ltr",
+      input: () => {
+        const mix = model.pasted(key.value)
+        if (mix) return spread(mix)
+        row.typed = key.value
+        changed()
+      },
+    })
+    key.value = row.typed ?? ""
+    const keyHint = h("small")
+    const clear = button("text", () => {
+      row.typed = key.value = ""
+      changed()
+      key.focus({ preventScroll: true })
+    }, t("clearKey"))
     const url = h("input", {
-      id, type: "text", inputmode: "url", autocomplete: "off", autocapitalize: "none", spellcheck: "false", dir: "ltr",
+      id: "url-" + id, type: "text", inputmode: "url", autocomplete: "off", autocapitalize: "none", spellcheck: "false", dir: "ltr",
       placeholder: spec.base || "https://search.example.com",
       input: () => { row.url = url.value; changed() },
     })
     url.value = row.url
     const fields = h("div", { class: "fields" },
-      h("label", { for: id }, t("address")),
+      h("label", { for: "key-" + id }, t(spec.keyOptional ? "keyMay" : "key")), h("div", {}, h("div", { class: "with" }, key, clear), keyHint),
+      h("label", { for: "url-" + id }, t("address")),
       h("div", {}, url, h("small", {}, spec.needsURL ? t("needsURL") : `${t("addressDefault")}${lang ? ". " : "。"}${t("addressHint")}`)))
-    if (spec.keyOptional) {
-      const pick = seg(t("key"), [["no", t("keyOff")], ["yes", t("keyOn")]], row.key ? "yes" : "no", (v) => { row.key = v === "yes"; changed() })
-      fields.append(h("span", { class: "lab" }, t("key")), h("div", {}, pick, h("small", {}, t("note_" + api))))
-    }
     fields.append(button("text", () => {
-      const next = { ...row, url: "" }
+      const next = { api, url: "" }
       draft.rows.splice(draft.rows.indexOf(row) + 1, 0, next)
       glide(parts.list, () => arrange())
       changed()
-      views.get(next).open(true)
+      views.get(next).open(true, false)
     }, icon("plus", 12), t("another", { name })))
 
     const err = h("p", { class: "err", role: "alert" })
@@ -232,25 +243,48 @@
       h("div", { class: "line" }, grip, num, tile(api), h("div", { class: "who" }, h("span", { class: "name" }, name), host), tag, gear, off),
       h("div", { class: "more" }, h("div", { class: "more-in" }, fields)), err)
 
-    function open(on) {
+    function open(on, toKey = !spec.needsURL) {
       el.classList.toggle("open", on)
       gear.setAttribute("aria-expanded", String(on))
-      if (on) url.focus({ preventScroll: true })
+      if (on) (toKey ? key : url).focus({ preventScroll: true })
     }
-    function update(i, wrong, spare, waits) {
+    function update(i, wrong, spare) {
       num.textContent = i + 1
       grip.setAttribute("aria-label", t("grip", { name, n: i + 1 }))
       grip.title = t("grip", { name, n: i + 1 })
       el.classList.toggle("spare", spare)
       const at = model.address(row.url)
       host.textContent = at ? new URL(at).host : ""
-      tag.classList.toggle("todo", waits)
-      tag.replaceChildren(...(row.key ? [icon("key", 13)] : []), h("span", {}, t(!row.key ? "free" : waits ? "needsKey" : "usesKey")))
+      const has = Boolean(model.keyOf(row, draft.keys))
+      const state = has ? "keySet" : spec.keyOptional ? "free" : "keyMissing"
+      tag.classList.toggle("todo", state === "keyMissing")
+      tag.replaceChildren(...(state === "free" ? [] : [icon("key", 13)]), h("span", {}, t(state)))
+      tag.setAttribute("aria-label", `${name}: ${t(state)}`)
+      if (key.value !== (row.typed ?? "")) key.value = row.typed ?? "" // saved since, or from a key field pasted whole
+      key.placeholder = has ? t("keyKept") : ""
+      clear.hidden = !has
+      keyHint.textContent = `${spec.keyOptional && !has ? t("note_" + api) + (lang ? ". " : "。") : ""}${t("keyHint", { to: at ? new URL(at).host : name })}`
       url.setAttribute("aria-invalid", String(Boolean(wrong)))
       // an address still to be typed is asked for, not told off
       err.textContent = wrong && !(wrong === "needsURL" && el.classList.contains("open") && !url.value) ? t(wrong) : ""
     }
     return { el, grip, open, update }
+  }
+
+  // spread gives each source its key from a whole key field pasted for one,
+  // adding those that aren't there
+  function spread(mix) {
+    for (const { api, url, key } of mix) {
+      const id = model.idOf({ api, url })
+      let row = draft.rows.find((r) => model.idOf(r) === id)
+      if (!row) draft.rows.push(row = { api, url })
+      if (key) row.typed = key
+      const view = views.get(row)
+      if (view) view.open(false)
+    }
+    glide(parts.list, () => arrange())
+    changed()
+    say(t("spread", { n: mix.length }))
   }
 
   function remove(row) {
@@ -265,7 +299,7 @@
   }
 
   function add(api) {
-    const row = { api, url: "", key: !catalog[api].keyOptional }
+    const row = { api, url: "" }
     const first = !draft.rows.length
     draft.rows.push(row)
     say(t("added", { name: nameOf(api) }))
@@ -300,8 +334,7 @@
       }
     }
     const { wrong } = model.check(draft.rows)
-    const waiting = model.waiting(draft.rows, typed)
-    draft.rows.forEach((row, i) => views.get(row).update(i, wrong[i], !random && i >= first.length, waiting.includes(row)))
+    draft.rows.forEach((row, i) => views.get(row).update(i, wrong[i], !random && i >= first.length))
   }
 
   // ---- the list to add from --------------------------------------------------------
@@ -386,6 +419,7 @@
     trouble = ""
     bar()
     const next = structuredClone(draft)
+    const sent = draft.rows.map((row) => [row, row.typed])
     try {
       // as magpie has them now: another window may have changed one
       const options = model.write(next, await magpie.options.get())
@@ -394,8 +428,10 @@
         await new Promise((ok) => setTimeout(ok, 1100))
         return magpie.options.set(options)
       })
-      saved = { ...next, unknown: 0 }
+      saved = { ...model.read(options), unknown: 0 }
       draft.unknown = 0
+      draft.keys = structuredClone(saved.keys)
+      for (const [row, typed] of sent) if (row.typed === typed) delete row.typed
       done = Date.now()
       say(t("saved"))
       setTimeout(bar, 2300)
@@ -435,37 +471,6 @@
     if (held && !go.disabled) go.focus({ preventScroll: true })
   }
 
-  // ---- keys ------------------------------------------------------------------------------
-
-  // look asks whether magpie has the keys' sign-in. It says no more than that,
-  // so the sources there when it is first seen are taken to have their keys,
-  // and one added later not to until the reader says so.
-  async function look() {
-    let there = false
-    try {
-      there = (await magpie.read("providers:list")).some((p) => p.id === PLUGIN)
-    } catch {} // it can't say: the keys are asked for as if there were none
-    typed = there ? (typed ?? new Set(model.keyed(saved.rows).map(model.idOf))) : undefined
-  }
-
-  // keys says what is left to do and where. A page can't open magpie's sign-in
-  // itself: the plugin's sheet, all it can open, offers it for npm's copy only.
-  function keys() {
-    const need = model.keyed(draft.rows)
-    const fresh = model.waiting(draft.rows, typed)
-    const names = [...new Set(namesOf(fresh))].join(t("comma"))
-    const [dot, title, hint, ...way] = !need.length ? ["", t("keysNone"), t("keysNoneHint")]
-      : !fresh.length ? ["done", t("keysSaved"), t("keysSavedHint"), "providers", "searchMix", "again"]
-      : typed ? ["todo", t("keysNew", { names }), t("keysNewHint"), "providers", "searchMix", "again"]
-      : ["todo", t("keysTodo", { names }), t(dirty() ? "keysSaveFirst" : "keysTodoHint"), "providers", "addProvider", "searchMix"]
-    const typedNow = typed && fresh.length && !dirty() && button("text pill", () => {
-      for (const r of fresh) typed.add(model.idOf(r))
-      changed()
-    }, t("keysTyped"))
-    parts.keys.replaceChildren(h("span", { class: "dot " + dot }), h("div", { class: "who" }, h("b", {}, title), h("small", {}, hint)),
-      ...(way.length ? [h("span", { class: "way" }, ...way.flatMap((k, i) => [i ? icon("chevron", 11) : "", h("span", {}, t(k))]))] : []), typedNow || "")
-  }
-
   // ---- the page ----------------------------------------------------------------------------
 
   const parts = {}
@@ -476,6 +481,9 @@
     const key = random ? "planRandom" : !spare.length ? "planAll" : first.length === 1 ? "planOne" : spare.length === 1 ? "planSome" : "planSpares"
     parts.plan.hidden = draft.rows.length < 2
     parts.plan.replaceChildren(...spoken(key, vars))
+    const lacking = [...new Set(namesOf(model.lacking(draft)))]
+    parts.lack.hidden = !lacking.length
+    parts.lack.replaceChildren(h("span", { class: "dot" }), h("span", {}, ...spoken("lacking", { names: lacking })))
   }
 
   function choices() {
@@ -498,7 +506,6 @@
     arrange()
     plan()
     choices()
-    keys()
     bar()
   }
 
@@ -506,7 +513,7 @@
   const head = (key, ...tools) => h("div", { class: "head" }, h("span", { class: "label" }, t(key)), ...tools)
 
   function start(ids) {
-    draft.rows = ids.map((api) => ({ api, url: "", key: !catalog[api].keyOptional }))
+    draft.rows = ids.map((api) => ({ api, url: "" }))
     draw()
   }
   const preset = (ids, text, hint) => button("preset", () => start(ids), h("span", { class: "logos" }, ...ids.map(tile)), h("b", {}, text), h("small", {}, hint))
@@ -518,7 +525,7 @@
     parts.split = h("li", { class: "split", "aria-hidden": "true" }, t("standby"))
     parts.plan = h("p", { class: "plan" })
     parts.width = h("div")
-    parts.keys = h("div", { class: "row keys" })
+    parts.lack = h("p", { class: "plan lack" })
     parts.bar = h("div", { class: "bar off", role: "group" })
     views.clear()
 
@@ -535,7 +542,7 @@
     }
     const seconds = [...new Set([5, 10, 15, 20, draft.seconds])].sort((a, b) => a - b)
     app.replaceChildren(
-      head("sources", adder), parts.list, parts.plan,
+      head("sources", adder), parts.list, parts.plan, parts.lack,
       ...(draft.unknown ? [h("p", { class: "plan" }, t("unknown", { n: draft.unknown }))] : []),
       head("how"),
       h("div", { class: "list" },
@@ -549,7 +556,6 @@
           draft.seconds = n
           changed()
         }))),
-      head("keys"), h("div", { class: "list" }, parts.keys),
       help, parts.bar)
     changed()
   }
@@ -579,10 +585,7 @@
     speak(theme)
     saved = model.read(await magpie.options.get())
     draft = structuredClone(saved)
-    await look()
     draw()
     magpie.onTheme((next) => { if (speak(next)) draw() })
-    // back from the sign-in: magpie may have the keys now
-    magpie.onVisibility((seen) => { if (seen) look().then(() => { if (draft.rows.length) changed() }) })
   }).catch((e) => app.replaceChildren(h("p", { class: "plan" }, String(e?.message ?? e))))
 })()

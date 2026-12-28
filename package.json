@@ -1,6 +1,6 @@
 {
   "name": "magpie-search-mix",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Asks two search APIs at once and merges the results. Pick them on its page.",
   "type": "module",
   "main": "index.js",
@@ -52,15 +52,13 @@
       "file": "page/index.html",
       "icon": "page/icon.svg"
     },
-    "permissions": [
-      "providers:list"
-    ],
     "options": {
       "sources": [
         "deepseek",
         "you",
         "tavily"
       ],
+      "keys": {},
       "width": 2,
       "order": "listed",
       "perSourceSeconds": 10,

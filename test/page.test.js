@@ -6,7 +6,7 @@ import { existsSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { runInNewContext } from "node:vm"
 import { catalogScript } from "../scripts/build-page.js"
-import { PROVIDER, chosenSources } from "../src/chosen.js"
+import { chosenSources, fieldKeys, savedKeys, withKeys } from "../src/chosen.js"
 import { VENDORS } from "../src/vendors.js"
 
 const root = join(import.meta.dir, "..")
@@ -15,7 +15,8 @@ const page = {}
 runInNewContext(["catalog.js", "logos.js", "strings.js", "model.js"].map(read).join("\n"), Object.assign(page, { URL }))
 const { mixCatalog: catalog, mixLogos: logos, mixStrings: words, mixModel: model } = page
 const plain = (x) => JSON.parse(JSON.stringify(x))
-const row = (api, more = {}) => ({ api, url: "", key: !VENDORS[api].keyOptional, ...more })
+const row = (api, more = {}) => ({ api, url: "", ...more })
+const draftOf = (rows, more = {}) => ({ rows, keys: {}, width: 2, order: "listed", seconds: 10, ...more })
 
 describe("what it reads and writes", () => {
   test("its list of APIs is the plugin's", () => {
@@ -23,35 +24,66 @@ describe("what it reads and writes", () => {
     expect(Object.keys(catalog)).toEqual(Object.keys(VENDORS))
   })
 
-  test("the plugin reads every source as the page wrote it", () => {
+  test("the plugin reads every source and its key as the page wrote them", () => {
     const rows = Object.keys(VENDORS).flatMap((api) => [
-      ...(VENDORS[api].needsURL ? [] : [row(api)]),
-      row(api, { url: `https://relay.example.com/${api}/`, key: true }),
+      ...(VENDORS[api].needsURL ? [] : [row(api, { typed: ` key-of-${api} ` })]),
+      row(api, { url: `https://relay.example.com/${api}/`, typed: `relay-key-of-${api}` }),
     ])
-    const options = plain(model.write({ rows, width: 3, order: "random", seconds: 15 }, {}))
+    const options = plain(model.write(draftOf(rows, { width: 3, order: "random", seconds: 15 }), {}))
     const { sources, error } = chosenSources(options)
     expect(error).toBeUndefined()
-    expect(sources.map((s) => [s.vendor, s.url, s.needsKey])).toEqual(rows.map((r) => [r.api, r.url.replace(/\/$/, ""), r.key]))
+    expect(withKeys(sources, savedKeys(options)).map((s) => [s.vendor, s.url, s.keys])).toEqual(rows.map((r) => [r.api, r.url.replace(/\/$/, ""), [r.typed.trim()]]))
     expect(options).toMatchObject({ width: 3, order: "random", perSourceSeconds: 15 })
   })
 
   test("saving keeps the options it doesn't show, and what was saved is read back", () => {
-    const draft = { rows: [row("deepseek"), row("you"), row("you", { url: "https://a.example", key: true })], width: 2, order: "listed", seconds: 10 }
-    const options = plain(model.write(draft, { logDir: "/logs", sources: ["tavily"], width: 9 }))
-    expect(options).toEqual({ logDir: "/logs", sources: ["deepseek", "you", { api: "you", url: "https://a.example", key: true }], width: 2, order: "listed", perSourceSeconds: 10 })
-    expect(plain(model.read(options))).toEqual({ ...draft, unknown: 0 })
+    const draft = draftOf([row("deepseek", { typed: "sk-1" }), row("you"), row("you", { url: "https://a.example", typed: "y-1" })])
+    const options = plain(model.write(draft, { logDir: "/logs", sources: ["tavily"], keys: { tavily: "t-1" }, width: 9 }))
+    expect(options).toEqual({ logDir: "/logs", sources: ["deepseek", "you", { api: "you", url: "https://a.example" }], keys: { deepseek: "sk-1", "you@https://a.example": "y-1" }, width: 2, order: "listed", perSourceSeconds: 10 })
+    expect(plain(model.read(options))).toEqual({ ...draftOf([row("deepseek"), row("you"), row("you", { url: "https://a.example" })]), keys: options.keys, unknown: 0 })
   })
 
-  test("no sources clears the option, so the key field is asked again", () => {
-    const options = plain(model.write({ rows: [], width: 2, order: "listed", seconds: 10 }, { sources: ["you", "exa"], logDir: "/logs" }))
+  test("no sources clears them and their keys, so the key field is asked again", () => {
+    const options = plain(model.write(draftOf([], { keys: { you: "y-1" } }), { sources: ["you", "exa"], keys: { you: "y-1" }, logDir: "/logs" }))
     expect(options).toEqual({ logDir: "/logs", width: 2, order: "listed", perSourceSeconds: 10 })
     expect(chosenSources(options)).toBeUndefined()
   })
 
+  test("a key saved stays until another is typed or it is cleared, and goes with its source", () => {
+    const keys = { deepseek: "sk-1", tavily: "t-1", exa: "e-1" }
+    const kept = (rows) => plain(model.write(draftOf(rows, { keys }), {})).keys
+    expect(kept([row("deepseek"), row("tavily", { typed: "t-2" })])).toEqual({ deepseek: "sk-1", tavily: "t-2" })
+    expect(kept([row("deepseek", { typed: "" }), row("exa")])).toEqual({ exa: "e-1" })
+  })
+
+  test("a source moved to another address doesn't take its key along", () => {
+    const moved = draftOf([row("deepseek", { url: "https://b.example" }), row("you")], { keys: { deepseek: "sk-1" } })
+    expect(plain(model.write(moved, {})).keys).toBeUndefined()
+    expect(plain(model.lacking(moved)).map((r) => r.api)).toEqual(["deepseek"])
+  })
+
+  test("only an API that needs a key lacks one", () => {
+    const lacking = (rows, keys = {}) => plain(model.lacking(draftOf(rows, { keys }))).map((r) => r.api)
+    expect(lacking([row("deepseek"), row("you"), row("tavily")])).toEqual(["deepseek", "tavily"])
+    expect(lacking([row("deepseek"), row("tavily", { typed: "t-1" })], { deepseek: "sk-1" })).toEqual([])
+    expect(lacking([row("deepseek", { typed: " " })], { deepseek: "sk-1" })).toEqual(["deepseek"])
+  })
+
+  test("a whole key field put where one key goes is taken apart, as it holds the keys of others", () => {
+    const field = "deepseek=sk-1+you+tavily=t-1|t-2@https://relay.example.com/"
+    expect(plain(model.pasted(field))).toEqual([{ api: "deepseek", url: "", key: "sk-1" }, { api: "you", url: "", key: "" }, { api: "tavily", url: "https://relay.example.com/", key: "t-1|t-2" }])
+    const draft = draftOf(plain(model.pasted(field)).map(({ api, url, key }) => row(api, { url, typed: key })))
+    expect(savedKeys(plain(model.write(draft, {})))).toEqual(fieldKeys(field))
+    // one source alone, or one misspelt, is no key either
+    expect(plain(model.pasted("tavily=t-1"))).toEqual([{ api: "tavily", url: "", key: "t-1" }])
+    expect(plain(model.pasted("depseek=sk-1+tavily=t-1"))).toEqual([{ api: "tavily", url: "", key: "t-1" }])
+    for (const key of ["sk-1", "a+b=c==", "tvly-dev-1", "you", "", "k1|k2"]) expect(model.pasted(key)).toBeNull()
+  })
+
   test("options written by hand are read, what it doesn't know counted", () => {
-    const got = model.read({ sources: ["DeepSeek", "nosuch", null, 7, { api: "you", key: true }], width: 0, order: "?", perSourceSeconds: 300 })
-    expect(plain(got)).toEqual({ rows: [row("deepseek"), row("you", { key: true })], unknown: 3, width: 2, order: "listed", seconds: 25 })
-    for (const none of [undefined, null, {}, { sources: "you" }]) expect(plain(model.read(none))).toEqual({ rows: [], unknown: 0, width: 2, order: "listed", seconds: 10 })
+    const got = model.read({ sources: ["DeepSeek", "nosuch", null, 7, { api: "you", key: true }], keys: { deepseek: "sk-1", you: 7, tavily: " " }, width: 0, order: "?", perSourceSeconds: 300 })
+    expect(plain(got)).toEqual({ rows: [row("deepseek"), row("you")], keys: { deepseek: "sk-1" }, unknown: 3, width: 2, order: "listed", seconds: 25 })
+    for (const none of [undefined, null, {}, { sources: "you", keys: "sk-1" }]) expect(plain(model.read(none))).toEqual({ ...draftOf([]), unknown: 0 })
   })
 
   test("an address it takes is one the plugin takes, as the same address", () => {
@@ -69,16 +101,6 @@ describe("what it reads and writes", () => {
     expect(wrong([row("you")])).toEqual({ wrong: [""], few: true, ok: false })
     expect(wrong([row("you"), row("searxng"), row("exa", { url: "nope" }), row("you")])).toEqual({ wrong: ["", "needsURL", "badURL", "twice"], few: false, ok: false })
     expect(wrong([row("tavily"), row("tavily", { url: "https://a.example" })]).ok).toBe(true)
-  })
-
-  test("a source waits for its key until magpie has the sign-in, and one added or moved elsewhere waits anew", () => {
-    const rows = [row("deepseek"), row("you"), row("you", { url: "https://a.example/", key: true })]
-    const waiting = (typed, list = rows) => plain(model.waiting(list, typed).map(model.idOf))
-    expect(waiting(undefined)).toEqual(["deepseek@", "you@https://a.example"])
-    const typed = new Set(["deepseek@", "you@https://a.example"])
-    expect(waiting(typed)).toEqual([])
-    expect(waiting(typed, [...rows, row("tavily")])).toEqual(["tavily@"])
-    expect(waiting(typed, [row("deepseek", { url: "https://b.example" }), rows[1]])).toEqual(["deepseek@https://b.example"])
   })
 
   test("who is asked first and who stands by", () => {
@@ -118,11 +140,11 @@ describe("inside magpie", () => {
   const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"))
   const html = read("index.html")
 
-  test("the manifest's page and icon are shipped, and it asks to read only the providers' names", () => {
+  test("the manifest's page and icon are shipped, and it asks to read nothing of magpie's", () => {
     expect(pkg.files).toContain("page/")
     for (const f of [pkg.magpie.page.file, pkg.magpie.page.icon]) expect(existsSync(join(root, f))).toBe(true)
-    expect(pkg.magpie.permissions).toEqual(["providers:list"])
-    expect(read("app.js")).toContain(`const PLUGIN = "${PROVIDER}"`)
+    expect(pkg.magpie.permissions).toBeUndefined()
+    expect(read("app.js")).not.toContain("magpie.read(")
   })
 
   test("it loads its own files alone, with no script or handler in the page, as its policy allows", () => {

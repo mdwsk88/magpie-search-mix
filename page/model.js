@@ -1,5 +1,5 @@
 // What the page edits, apart from how it is drawn: the plugin's options read
-// into a draft, checked, said in words and written back. No key is ever here.
+// into a draft, checked and written back.
 globalThis.mixModel = ((catalog) => {
   const DEFAULTS = { width: 2, order: "listed", seconds: 10 }
   const MOST_SECONDS = 25 // a whole search's (src/mix.js)
@@ -19,21 +19,28 @@ globalThis.mixModel = ((catalog) => {
     }
   }
 
-  // read gives { rows, width, order, seconds, unknown }: unknown is how many
-  // entries this version doesn't know and saving would leave out
+  // idOf names a source and the key kept for it, as src/chosen.js does
+  const idOf = ({ api, url }) => (address(url) ? `${api}@${address(url)}` : api)
+
+  // read gives { rows, keys, width, order, seconds, unknown }: keys is each
+  // source's as saved, unknown how many entries this version doesn't know and
+  // saving would leave out
   function read(options) {
     const rows = []
     let unknown = 0
     for (const entry of Array.isArray(options?.sources) ? options.sources : []) {
-      const { api, url, key } = typeof entry === "string" ? { api: entry } : (entry ?? {})
+      const { api, url } = typeof entry === "string" ? { api: entry } : (entry ?? {})
       const id = String(api ?? "").trim().toLowerCase()
       if (!Object.hasOwn(catalog, id)) unknown++
-      else rows.push({ api: id, url: typeof url === "string" ? url : "", key: catalog[id].keyOptional ? key === true : true })
+      else rows.push({ api: id, url: typeof url === "string" ? url : "" })
     }
+    const had = options?.keys
+    const keys = had && typeof had === "object" && !Array.isArray(had) ? Object.fromEntries(Object.entries(had).filter(([, key]) => typeof key === "string" && key.trim())) : {}
     const width = Math.trunc(Number(options?.width))
     const seconds = Math.trunc(Number(options?.perSourceSeconds))
     return {
       rows,
+      keys,
       unknown,
       width: width >= 1 ? width : DEFAULTS.width,
       order: options?.order === "random" ? "random" : DEFAULTS.order,
@@ -41,16 +48,32 @@ globalThis.mixModel = ((catalog) => {
     }
   }
 
+  // keyOf is a row's key: what was typed since the last save ("" when it was
+  // cleared), else the one saved for this API at this address. An address
+  // changed has none, so a key never goes where it wasn't typed for.
+  const keyOf = (row, keys) => row.typed?.trim() ?? (Object.hasOwn(keys, idOf(row)) ? keys[idOf(row)] : "")
+
+  // lacking is the rows without the key they need
+  const lacking = ({ rows, keys }) => rows.filter((r) => !catalog[r.api].keyOptional && !keyOf(r, keys))
+
   // write puts the draft into the options magpie has now, so logDir and
-  // whatever else is there stays. No sources clears the option: the key field
-  // is asked again.
+  // whatever else is there stays. No sources clears them and their keys: the
+  // key field is asked again.
   function write(draft, options) {
-    const { sources: _, ...rest } = options ?? {}
-    const sources = draft.rows.map(({ api, url, key }) => {
-      const more = { ...(address(url) ? { url: address(url) } : {}), ...(key && catalog[api].keyOptional ? { key: true } : {}) }
-      return Object.keys(more).length ? { api, ...more } : api
-    })
-    return { ...rest, ...(sources.length ? { sources } : {}), width: draft.width, order: draft.order, perSourceSeconds: draft.seconds }
+    const { sources: _, keys: __, ...rest } = options ?? {}
+    const sources = draft.rows.map((row) => (address(row.url) ? { api: row.api, url: address(row.url) } : row.api))
+    const keys = Object.fromEntries(draft.rows.map((row) => [idOf(row), keyOf(row, draft.keys)]).filter(([, key]) => key))
+    return { ...rest, ...(sources.length ? { sources } : {}), ...(Object.keys(keys).length ? { keys } : {}), width: draft.width, order: draft.order, perSourceSeconds: draft.seconds }
+  }
+
+  // pasted reads a key field written before ("deepseek=…+you+tavily=…@https://…")
+  // put where one key goes: its sources as { api, url, key }, null for a key.
+  // It holds the keys of others too, so it must not be taken for one.
+  function pasted(text) {
+    const parts = String(text).trim().split("+").map((part) => /^\s*([a-z][a-z0-9-]*)(?:=([^@]*))?(?:@(.+))?\s*$/i.exec(part))
+      .filter((m) => m && Object.hasOwn(catalog, m[1].toLowerCase()))
+      .map(([, api, key = "", url = ""]) => ({ api: api.toLowerCase(), url: url.trim(), key: key.trim() }))
+    return parts.some((p) => p.key) ? parts : null
   }
 
   // check is what is wrong with each row ("", "needsURL", "badURL" or "twice")
@@ -61,7 +84,7 @@ globalThis.mixModel = ((catalog) => {
       const at = address(url)
       if (at === null) return "badURL"
       if (!at && catalog[api].needsURL) return "needsURL"
-      const id = api + "@" + at
+      const id = idOf({ api, url })
       if (seen.has(id)) return "twice"
       seen.add(id)
       return ""
@@ -70,13 +93,6 @@ globalThis.mixModel = ((catalog) => {
   }
 
   const same = (a, b) => JSON.stringify(write(a, {})) === JSON.stringify(write(b, {}))
-  const keyed = (rows) => rows.filter((r) => r.key)
-  const idOf = ({ api, url }) => api + "@" + (address(url) || "")
-
-  // waiting is the sources whose key is still to be typed, as far as the page
-  // can tell: typed holds those taken to have theirs, and is undefined until
-  // magpie has the sign-in
-  const waiting = (rows, typed) => keyed(rows).filter((r) => !typed?.has(idOf(r)))
 
   // plan is who a search asks first and who stands by
   function plan({ rows, width, order }) {
@@ -84,5 +100,5 @@ globalThis.mixModel = ((catalog) => {
     return { random: order === "random" && n < rows.length, first: rows.slice(0, n), spare: rows.slice(n) }
   }
 
-  return { DEFAULTS, MOST_SECONDS, address, read, write, check, same, keyed, idOf, waiting, plan }
+  return { DEFAULTS, MOST_SECONDS, address, idOf, read, keyOf, lacking, write, pasted, check, same, plan }
 })(globalThis.mixCatalog)

@@ -1,10 +1,9 @@
-// Sources chosen on the page (the option "sources") and their keys, typed in
-// magpie's sign-in. The sign-in is run as magpie's plugin host runs it:
-// prompts whose condition holds, in order, then authorize with the answers.
+// Sources chosen on the page (the option "sources") and the keys typed there
+// (the option "keys"), and what is left to the key field.
 
 import { beforeEach, describe, expect, test } from "bun:test"
 import { SearchMix } from "../index.js"
-import { PROVIDER, chosenSources, keysSignIn, readKeys, withKeys } from "../src/chosen.js"
+import { chosenSources, fieldKeys, savedKeys, withKeys } from "../src/chosen.js"
 import { ConfigError } from "../src/config.js"
 import { resetState, testEach, isTest } from "../src/mix.js"
 
@@ -14,31 +13,13 @@ beforeEach(() => {
   globalThis.fetch = realFetch
 })
 
-// signIn answers the prompts magpie would show, in its order
-async function signIn(hooks, typed, ctx) {
-  const method = hooks.auth.methods[0]
-  const answers = {}
-  const asked = []
-  for (const p of method.prompts) {
-    if (!p.condition(answers)) continue
-    asked.push(p)
-    answers[p.key] = typed[p.key] ?? ""
-  }
-  return { asked, result: await method.authorize(answers, ctx) }
-}
-
 const page = (url) => JSON.stringify({ results: [{ title: url, url, content: "text" }] })
 
 describe('the option "sources"', () => {
-  test("names and entries are read in order, an address and a wanted key kept", () => {
-    const { sources, error } = chosenSources({ sources: ["DeepSeek", "you", { api: "searxng", url: "https://searx.example.com/" }, { api: "parallel", key: true }] })
+  test("names and entries are read in order, an address kept", () => {
+    const { sources, error } = chosenSources({ sources: ["DeepSeek", "you", { api: "searxng", url: "https://searx.example.com/" }] })
     expect(error).toBeUndefined()
-    expect(sources.map((s) => [s.id, s.label, s.needsKey])).toEqual([
-      ["deepseek", "deepseek", true],
-      ["you", "you", false],
-      ["searxng@https://searx.example.com", "searxng", false],
-      ["parallel", "parallel", true],
-    ])
+    expect(sources.map((s) => [s.id, s.label])).toEqual([["deepseek", "deepseek"], ["you", "you"], ["searxng@https://searx.example.com", "searxng"]])
   })
 
   test("one API at two addresses is two sources", () => {
@@ -64,120 +45,88 @@ describe('the option "sources"', () => {
   })
 })
 
-describe("the keys, typed in magpie's sign-in", () => {
+describe("their keys", () => {
   const { sources } = chosenSources({ sources: ["deepseek", "you", "tavily", { api: "tavily", url: "https://relay.example.com" }] })
-  const signInOf = () => keysSignIn(sources)
+  const keysOf = (list) => list.map((s) => (s.missingKey ? "missing" : s.keys.join("|")))
 
-  test("only sources that need a key are asked, one at a time, unseen", async () => {
-    const { asked, result } = await signIn(signInOf(), { deepseek: "sk-1", tavily: "t-1 | t-2", "tavily@https://relay.example.com": "r-1" })
-    expect(asked.map((p) => p.key)).toEqual(["deepseek", "tavily", "tavily@https://relay.example.com"])
-    expect(asked.every((p) => p.type === "password")).toBe(true)
-    expect(asked[0].messages.zh).toBe("1/3 · DeepSeek 的密钥。以前填过的可以留空")
-    expect(asked[2].message).toContain("Tavily (relay.example.com)")
-    expect(result.type).toBe("success")
-    expect(readKeys(result.key)).toEqual({ deepseek: ["sk-1"], tavily: ["t-1", "t-2"], "tavily@https://relay.example.com": ["r-1"] })
-  })
-
-  test("the account is named for its sources, never by a key", async () => {
-    const { result } = await signIn(signInOf(), { deepseek: "secret-tail-9999" }, { account: { key: "{}" } })
-    expect(result.metadata).toEqual({ email: "DeepSeek · ✗ Tavily · ✗ Tavily" })
-    expect(JSON.stringify(result.metadata)).not.toContain("9999")
-  })
-
-  test("a whole key field pasted once answers for every source", async () => {
-    const { asked, result } = await signIn(signInOf(), { deepseek: "deepseek=sk-1+you+tavily=t-1|t-2+tavily=r-1@https://relay.example.com/" })
-    expect(asked.map((p) => p.key)).toEqual(["deepseek"])
-    expect(readKeys(result.key)).toEqual({ deepseek: ["sk-1"], tavily: ["t-1", "t-2"], "tavily@https://relay.example.com": ["r-1"] })
-  })
-
-  test('a key with "+" or "=" in it is a key', async () => {
-    const { result } = await signIn(signInOf(), { deepseek: "a+b=c==", tavily: "t", "tavily@https://relay.example.com": "r" })
-    expect(readKeys(result.key).deepseek).toEqual(["a+b=c=="])
-  })
-
-  test("a key left empty is kept from the account magpie listed", async () => {
-    const hooks = signInOf()
-    const saved = JSON.stringify({ deepseek: ["sk-1"], tavily: ["t-1"], "tavily@https://relay.example.com": ["r-1"] })
-    await hooks.provider.models({}, { auth: { type: "api", key: saved } })
-    const { result } = await signIn(hooks, { tavily: "t-new" })
-    expect(readKeys(result.key)).toEqual({ deepseek: ["sk-1"], tavily: ["t-new"], "tavily@https://relay.example.com": ["r-1"] })
-  })
-
-  test("a key left empty is refused when the saved account can't be seen, so none is lost", async () => {
-    const { result } = await signIn(signInOf(), { tavily: "t-new" })
-    expect(result.type).toBe("failed")
-    expect(result.error).toContain("type them all: DeepSeek, Tavily, Tavily")
-    expect(result.error).not.toContain("t-new")
-  })
-
-  test("no key at all is refused", async () => {
-    const hooks = signInOf()
-    await hooks.provider.models({}, {})
-    expect((await signIn(hooks, {})).result).toEqual({ type: "failed", error: "no key was typed for DeepSeek, Tavily, Tavily · 没有填写密钥" })
-  })
-
-  test("it is named for the keys it asks, and not there when there are none to ask", async () => {
-    const config = {}
-    await signInOf().config(config)
-    expect(config.provider[PROVIDER].name).toBe("Search Mix API keys")
-    expect(keysSignIn(chosenSources({ sources: ["you", "parallel"] }).sources)).toEqual({})
+  test("one is kept for its API and address together, several split however they were pasted", () => {
+    const saved = savedKeys({ keys: { deepseek: " sk-1 ", tavily: "t-1|t-2, t-1", "tavily@https://relay.example.com": "r-1" } })
+    expect(keysOf(withKeys(sources, saved))).toEqual(["sk-1", "", "t-1|t-2", "r-1"])
   })
 
   test("a source moved to another address isn't given the old address's key", () => {
     const moved = chosenSources({ sources: ["you", { api: "deepseek", url: "https://other.example" }] }).sources
-    expect(withKeys(moved, { deepseek: ["sk-1"] })[1]).toMatchObject({ keys: [], missingKey: true })
+    expect(keysOf(withKeys(moved, savedKeys({ keys: { deepseek: "sk-1" } }), fieldKeys("deepseek=sk-2+you")))).toEqual(["", "missing"])
   })
 
-  test("an account it can't read has no keys", () => {
-    for (const text of [undefined, "", "not json", "[]", "null", '{"deepseek":"sk"}', '{"deepseek":[]}', '{"deepseek":[1]}']) expect(readKeys(text)).toEqual({})
+  test("a key for an API that needs none is used", () => {
+    expect(keysOf(withKeys(sources, savedKeys({ keys: { you: "y-1" } })))[1]).toBe("y-1")
+  })
+
+  test("one typed on the page goes before the key field's, which fills in the rest", () => {
+    const field = fieldKeys("deepseek=old-1+you+tavily=old-2|old-3+tavily=old-4@https://relay.example.com/")
+    expect(keysOf(withKeys(sources, savedKeys({ keys: { deepseek: "new-1" } }), field))).toEqual(["new-1", "", "old-2|old-3", "old-4"])
+  })
+
+  test("what can't be read holds no keys", () => {
+    for (const keys of [undefined, null, "sk-1", ["sk-1"], { deepseek: 1 }, { deepseek: ["sk-1"] }, { deepseek: " | " }]) expect(savedKeys({ keys })).toEqual({})
+    for (const text of [undefined, "", "sk-1", "nosuch=sk-1+you", "deepseek"]) expect(fieldKeys(text)).toEqual({})
   })
 })
 
 describe("the plugin, with sources chosen on the page", () => {
-  const asking = (sources, options = {}) => SearchMix({}, { sources, ...options })
-  const account = (keys) => ({ getAuth: async () => ({ type: "api", key: JSON.stringify(keys) }) })
+  const reply = (url) => new Response(url.includes("you.com") ? JSON.stringify({ results: { web: [{ url: "https://y.example/", title: "Y" }] } }) : page(`https://${new URL(url).host}/a`))
 
-  test("there is a place for keys only once a source chosen on the page needs one", async () => {
-    const keyed = await asking(["deepseek", "you"])
-    expect(keyed.search.mix.auth).toBe(PROVIDER)
-    expect(keyed.auth.provider).toBe(PROVIDER)
-    const free = await asking(["you", "parallel"])
-    expect(free.search.mix.auth).toBeUndefined()
-    expect(free.search.mix.keyOptional).toBe(true)
-    expect(Object.keys(free)).toEqual(["search"])
-    const field = await SearchMix({}, { width: 2 })
-    expect(field.search.mix.keyOptional).toBe(false)
-    expect(field.search.mix.auth).toBeUndefined()
-    expect(Object.keys(field)).toEqual(["search"])
+  test("it is a search API and nothing else: no sign-in, no provider among magpie's", async () => {
+    for (const options of [{}, { sources: ["deepseek", "you"] }, { sources: ["deepseek", "you"], keys: { deepseek: "sk-1" } }, { sources: ["you", "parallel"] }]) {
+      const hooks = await SearchMix({}, options)
+      expect(Object.keys(hooks)).toEqual(["search"])
+      expect(hooks.search.mix.auth).toBeUndefined()
+    }
+  })
+
+  test("the key field is needed only while nothing is chosen", async () => {
+    expect((await SearchMix({}, { width: 2 })).search.mix.keyOptional).toBe(false)
+    expect((await SearchMix({}, { sources: ["deepseek", "you"] })).search.mix.keyOptional).toBe(true)
   })
 
   test("each key goes to its own API and address", async () => {
     const seen = []
     globalThis.fetch = async (url, init) => {
       seen.push([new URL(url).host, init.headers.Authorization])
-      return new Response(page(`https://${new URL(url).host}/a`))
+      return reply(url)
     }
-    const { search } = await asking(["deepseek", { api: "tavily", url: "https://relay.example.com" }])
-    const pages = await search.mix.execute({ query: "q", count: 6 }, account({ deepseek: ["sk-1"], "tavily@https://relay.example.com": ["r-1"] }))
-    expect(pages).toHaveLength(2)
-    expect(seen).toEqual([["api.deepseek.com", "Bearer sk-1"], ["relay.example.com", "Bearer r-1"]])
+    const { search } = await SearchMix({}, { sources: ["deepseek", { api: "tavily", url: "https://relay.example.com" }], keys: { deepseek: "sk-1", "tavily@https://relay.example.com": "r-1", tavily: "t-1" } })
+    expect(await search.mix.execute({ query: "q", count: 6 }, {})).toHaveLength(2)
+    expect(seen.sort()).toEqual([["api.deepseek.com", "Bearer sk-1"], ["relay.example.com", "Bearer r-1"]])
   })
 
-  test("a source whose key isn't saved gives its place to the next, and is never asked", async () => {
+  test("a key field written before still gives its keys, in the page's order and after the page's own", async () => {
+    const seen = []
+    globalThis.fetch = async (url, init) => {
+      seen.push([new URL(url).host, init.headers.Authorization])
+      return reply(url)
+    }
+    const { search } = await SearchMix({}, { sources: ["tavily", "deepseek", "you"], keys: { deepseek: "sk-new" } })
+    await search.mix.execute({ query: "q", count: 6, key: "deepseek=sk-old+you+tavily=t-old" }, {})
+    expect(seen.sort()).toEqual([["api.deepseek.com", "Bearer sk-new"], ["api.tavily.com", "Bearer t-old"]])
+  })
+
+  test("a source without its key gives its place to the next, and is never asked", async () => {
     const hosts = []
     globalThis.fetch = async (url) => {
       hosts.push(new URL(url).host)
-      return new Response(url.includes("you.com") ? JSON.stringify({ results: { web: [{ url: "https://y.example/", title: "Y" }] } }) : page("https://t.example/"))
+      return reply(url)
     }
-    const { search } = await asking(["deepseek", "tavily", "you"])
-    const pages = await search.mix.execute({ query: "q", count: 6 }, account({ tavily: ["t-1"] }))
-    expect(pages.map((p) => p.url).sort()).toEqual(["https://t.example/", "https://y.example/"])
+    const { search } = await SearchMix({}, { sources: ["deepseek", "tavily", "you"], keys: { tavily: "t-1" } })
+    const pages = await search.mix.execute({ query: "q", count: 6, key: "" }, {})
+    expect(pages.map((p) => p.url).sort()).toEqual(["https://api.tavily.com/a", "https://y.example/"])
     expect(hosts).not.toContain("api.deepseek.com")
   })
 
-  test("a magpie without sign-in for searches is told what to do", async () => {
-    const { search } = await asking(["deepseek", "you"])
-    await expect(search.mix.execute({ query: "q", count: 6, key: "" }, {})).rejects.toThrow("too old for keys typed in its sign-in")
+  test("with no key at all it fails saying where to type them, so magpie asks its next API", async () => {
+    const { search } = await SearchMix({}, { sources: ["deepseek", "tavily"] })
+    await expect(search.mix.execute({ query: "q", count: 6 }, {})).rejects.toThrow("deepseek: needs its key, typed on the Search Mix page; tavily: needs its key")
   })
 })
 
@@ -211,7 +160,7 @@ describe("magpie's Test button", () => {
     const e = await testEach({ query: "magpie", sources: [src("tavily"), src("deepseek"), src("exa"), src("brave", { keys: [], missingKey: true }), src("tavily", { label: "tavily#2" })], fetchImpl, log: (x) => logs.push(x) }).catch((x) => x)
     expect(e).toBeInstanceOf(Error)
     expect(e.status).toBeUndefined()
-    expect(e.message).toBe("✗ DEEPSEEK: 401 (turned away) · ✗ EXA: found nothing · ✗ BRAVE: its key isn't saved in magpie yet · ✓ TAVILY · ✓ TAVILY#2")
+    expect(e.message).toBe("✗ DEEPSEEK: 401 (turned away) · ✗ EXA: found nothing · ✗ BRAVE: needs its key, typed on the Search Mix page · ✓ TAVILY · ✓ TAVILY#2")
     expect(logs).toMatchObject([{ test: true, merged: 1 }])
     expect(JSON.stringify(logs)).not.toContain("key-of")
   })

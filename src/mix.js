@@ -179,7 +179,7 @@ async function legacyJSON(v, res, signal) {
 // else (no answer in time, 5xx, a reply it can't read) isn't the key's
 // doing, and no other key is tried
 export async function askSource(source, query, n, signal, fetchImpl = fetch, now = Date.now) {
-  if (source.missingKey) throw new Error("its key isn't saved in magpie yet")
+  if (source.missingKey) throw new Error("needs its key, typed on the Search Mix page")
   const v = VENDORS[source.vendor]
   const keys = keysInTurn(source, now())
   if (keys.length === 0) throw new Error(restingSaid(source, now()))
