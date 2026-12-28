@@ -9,6 +9,7 @@
 //   request({ base, key, query, n, url }) → { url, init }  the HTTP request
 //   pages(json) → [{ title, url, text, age }]              its pages, in order
 //   inBodyError(json, status) → { status, code } | null    a known code or an empty string
+//   zh?          its name in Chinese, when it has one
 //   refusalHint(status, keyed) → string                    a local explanation
 // Adding a search API is adding an entry here, with tests in test/vendors.test.js.
 
@@ -17,7 +18,7 @@ import { REST } from "./vendors-rest.js"
 import { MCP } from "./vendors-mcp.js"
 
 export { discard }
-export const VERSION = "0.4.0"
+export const VERSION = "0.5.0"
 export const USER_AGENT = `magpie-search-mix/${VERSION} (+https://github.com/mdwsk88/magpie-search-mix)`
 
 // the most of a page's text passed on; magpie cuts it again to its own limit
@@ -355,6 +356,7 @@ export const VENDORS = {
   },
   volcengine: {
     name: "Doubao Search (Volcengine)",
+    zh: "豆包搜索",
     base: "https://open.feedcoopapi.com",
     paths: ["/search_api/web_search"],
     // a query of 1 to 100 characters, web pages only, and only those with a URL
@@ -365,6 +367,7 @@ export const VENDORS = {
   },
   wsa: {
     name: "Yuanbao Search (Tencent Cloud)",
+    zh: "元宝搜索",
     base: "https://api.wsa.cloud.tencent.com",
     paths: ["/SearchPro"],
     request: ({ base, key, query, n }) => post(`${base}/SearchPro`, { Query: query, Cnt: wsaCntFor(n) }, bearer(key)),

@@ -92,6 +92,6 @@ export const MCP = {
       return tinyfishPages(rows(field(json, "results"), "results")).slice(0, n)
     },
   },
-  "zai-coding": codingAt("Z.ai Coding Plan", "https://api.z.ai", "/api/mcp/web_search_prime/mcp"),
-  "zhipu-coding": codingAt("Zhipu Coding Plan", "https://open.bigmodel.cn", "/api/mcp/web_search_prime/mcp"),
+  "zai-coding": { ...codingAt("Z.ai Coding Plan", "https://api.z.ai", "/api/mcp/web_search_prime/mcp"), zh: "Z.ai 编程套餐" },
+  "zhipu-coding": { ...codingAt("Zhipu Coding Plan", "https://open.bigmodel.cn", "/api/mcp/web_search_prime/mcp"), zh: "智谱编程套餐" },
 }

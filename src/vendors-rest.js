@@ -65,6 +65,7 @@ export const REST = {
   },
   bocha: {
     name: "Bocha",
+    zh: "博查",
     base: "https://api.bochaai.com",
     paths: ["/v1/web-search"],
     async execute({ base, key, query, n, signal, fetchImpl }) {
@@ -140,6 +141,7 @@ export const REST = {
   },
   metaso: {
     name: "Metaso",
+    zh: "秘塔",
     base: "https://metaso.cn",
     paths: ["/api/v1/search"],
     async execute({ base, key, query, n, signal, fetchImpl }) {
@@ -152,7 +154,7 @@ export const REST = {
     },
   },
   moonshot: moonshotAt("Moonshot", "https://api.moonshot.ai"),
-  "moonshot-cn": moonshotAt("Moonshot CN", "https://api.moonshot.cn"),
+  "moonshot-cn": { ...moonshotAt("Moonshot CN", "https://api.moonshot.cn"), zh: "Moonshot 中国站" },
   ollama: {
     name: "Ollama",
     base: "https://ollama.com",
@@ -232,7 +234,7 @@ export const REST = {
     },
   },
   zai: zhipuAt("Z.ai", "https://api.z.ai", false),
-  zhipu: zhipuAt("Zhipu", "https://open.bigmodel.cn", true),
+  zhipu: { ...zhipuAt("Zhipu", "https://open.bigmodel.cn", true), zh: "智谱" },
   search1api: {
     name: "Search1API",
     base: "https://api.search1api.com",

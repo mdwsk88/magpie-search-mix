@@ -1,108 +1,88 @@
-// UI policy is stricter than scripts/try.js: the result must survive Magpie's
-// own splitting and fit one clipboard operation. Diagnostics are codes only.
-globalThis.mixForm = ((catalog) => {
-  const limit = 64 * 1024
-  const mask = "••••"
-  const separators = /[+\s;,\u0000-\u001f\u007f]/
-  const blank = (vendor) => ({ vendor, keys: [""], url: "" })
+// What the page edits, apart from how it is drawn: the plugin's options read
+// into a draft, checked, said in words and written back. No key is ever here.
+globalThis.mixModel = ((catalog) => {
+  const DEFAULTS = { width: 2, order: "listed", seconds: 10 }
+  const MOST_SECONDS = 25 // a whole search's (src/mix.js)
 
-  function address(value) {
-    if (!value || separators.test(value) || /[?#\\]/.test(value) || !/^https?:\/\/[^/]/i.test(value)) return null
+  // address is a base URL as the plugin takes it (src/config.js), without its
+  // closing slash; null for one it refuses. One with a login is refused here:
+  // options are shown as they are in magpie, so no secret belongs in them.
+  function address(text) {
+    const raw = String(text ?? "").trim()
+    if (!raw) return ""
     try {
-      const u = new URL(value)
-      if (!u.host || u.username || u.password || value.split("/")[2].includes("@")) return null
+      const u = new URL(raw)
+      if (!/^https?:$/.test(u.protocol) || !u.host || u.search || u.hash || u.username || u.password) return null
       return u.href.replace(/\/+$/, "")
-    } catch { return null }
-  }
-
-  // Match baseOf in src/vendors.js, including an optional API path.
-  function endpoint(vendor, url) {
-    const spec = catalog[vendor]
-    if (!url) return spec.base.replace(/\/+$/, "")
-    const tail = spec.paths.find(p => url.length > p.length && url.toLowerCase().endsWith(p.toLowerCase()))
-    return tail ? url.slice(0, -tail.length).replace(/\/+$/, "") : url
-  }
-
-  function check(rows) {
-    const seen = new Map()
-    let length = Math.max(0, rows.length - 1)
-    const errors = rows.map(({ vendor, keys, url }, i) => {
-      if (!Object.hasOwn(catalog, vendor)) return { code: "unknown" }
-      const spec = catalog[vendor]
-      const e = {}
-      const used = new Set()
-      const keyErrors = keys.map(k => {
-        if (!k) return keys.length > 1 || !spec.keyOptional ? "missingKey" : ""
-        if (k === mask) return "maskedKey"
-        if (separators.test(k) || /[@|]/.test(k)) return "badKey"
-        if (used.has(k)) return "sameKey"
-        used.add(k)
-        return ""
-      })
-      if (keyErrors.some(Boolean)) e.keys = keyErrors
-      if (spec.needsURL && !url) e.url = "missingURL"
-      const canonical = url && address(url)
-      if (url && !canonical) e.url = "badURL"
-      if (!e.url) {
-        // Two default entries for one vendor are duplicates. Also compare
-        // an explicit address with the actual keyed or keyless default.
-        const base = endpoint(vendor, canonical || (!keys.some(Boolean) && spec.keylessURL))
-        if (!address(base)) e.url = "badURL"
-        const ids = [vendor + "@" + base]
-        if (!url) ids.push(vendor)
-        for (const id of ids) {
-          if (seen.has(id)) {
-            e.code = "duplicate"
-            e.previous = seen.get(id) + 1
-          } else seen.set(id, i)
-        }
-      }
-      length += vendor.length + keys.reduce((sum, k) => sum + (k ? k.length + 1 : 0), 0) + (url ? url.length + 1 : 0)
-      return e
-    })
-    const problem = rows.length < 2 ? "tooFew" : length > limit ? "tooLong"
-      : errors.some(e => e.code || e.url || e.keys) ? "incomplete" : ""
-    return { ok: !problem, problem, errors }
-  }
-
-  // Never put the complete string into the preview or a message.
-  function format(rows, hidden) {
-    return rows.map(({ vendor, keys, url }) => {
-      const values = keys.filter(Boolean).map(k => hidden ? mask : k)
-      return vendor + (values.length ? "=" + values.join("|") : "") + (url ? "@" + (hidden ? mask : url) : "")
-    }).join("+")
-  }
-  const preview = rows => format(rows, true)
-  const encode = rows => check(rows).ok ? format(rows, false) : null
-
-  function decode(input) {
-    const raw = input.trim()
-    if (!raw) return { error: "empty" }
-    if (raw.length > limit) return { error: "tooLong" }
-    const rows = []
-    for (const token of raw.split("+")) {
-      const at = rows.length + 1
-      const m = /^([a-z][a-z0-9-]*)(?:=([^@]+))?(?:@(.+))?$/i.exec(token)
-      if (!m || separators.test(token)) return { error: "syntax", at }
-      const vendor = m[1].toLowerCase()
-      if (!Object.hasOwn(catalog, vendor)) return { error: "unknown", at }
-      const keys = m[2] ? m[2].split("|") : [""]
-      const url = m[3] || ""
-      const row = { vendor, keys, url }
-      const problem = check([row]).errors[0]
-      // Duplicate instances can be fixed in the editor. Never drop an
-      // incomplete key or silently split a malformed input on whitespace.
-      if (problem.url || problem.keys) return { error: problem.url || problem.keys.find(Boolean), at }
-      rows.push(row)
+    } catch {
+      return null
     }
-    if (rows.length < 2) return { error: "tooFew" }
-    return { rows }
   }
 
-  function settings({ width, order, perSourceSeconds }) {
-    if (!Number.isInteger(width) || width < 1 || !["listed", "random"].includes(order) ||
-        !Number.isInteger(perSourceSeconds) || perSourceSeconds < 1 || perSourceSeconds > 25) return null
-    return JSON.stringify({ width, order, perSourceSeconds })
+  // read gives { rows, width, order, seconds, unknown }: unknown is how many
+  // entries this version doesn't know and saving would leave out
+  function read(options) {
+    const rows = []
+    let unknown = 0
+    for (const entry of Array.isArray(options?.sources) ? options.sources : []) {
+      const { api, url, key } = typeof entry === "string" ? { api: entry } : (entry ?? {})
+      const id = String(api ?? "").trim().toLowerCase()
+      if (!Object.hasOwn(catalog, id)) unknown++
+      else rows.push({ api: id, url: typeof url === "string" ? url : "", key: catalog[id].keyOptional ? key === true : true })
+    }
+    const width = Math.trunc(Number(options?.width))
+    const seconds = Math.trunc(Number(options?.perSourceSeconds))
+    return {
+      rows,
+      unknown,
+      width: width >= 1 ? width : DEFAULTS.width,
+      order: options?.order === "random" ? "random" : DEFAULTS.order,
+      seconds: seconds >= 1 ? Math.min(seconds, MOST_SECONDS) : DEFAULTS.seconds,
+    }
   }
-  return { blank, check, preview, encode, decode, settings, endpoint }
+
+  // write puts the draft into the options magpie has now, so logDir and
+  // whatever else is there stays. No sources clears the option: the key field
+  // is asked again.
+  function write(draft, options) {
+    const { sources: _, ...rest } = options ?? {}
+    const sources = draft.rows.map(({ api, url, key }) => {
+      const more = { ...(address(url) ? { url: address(url) } : {}), ...(key && catalog[api].keyOptional ? { key: true } : {}) }
+      return Object.keys(more).length ? { api, ...more } : api
+    })
+    return { ...rest, ...(sources.length ? { sources } : {}), width: draft.width, order: draft.order, perSourceSeconds: draft.seconds }
+  }
+
+  // check is what is wrong with each row ("", "needsURL", "badURL" or "twice")
+  // and whether the draft can be saved: none at all, or two and more, all right
+  function check(rows) {
+    const seen = new Set()
+    const wrong = rows.map(({ api, url }) => {
+      const at = address(url)
+      if (at === null) return "badURL"
+      if (!at && catalog[api].needsURL) return "needsURL"
+      const id = api + "@" + at
+      if (seen.has(id)) return "twice"
+      seen.add(id)
+      return ""
+    })
+    return { wrong, few: rows.length === 1, ok: rows.length !== 1 && !wrong.some(Boolean) }
+  }
+
+  const same = (a, b) => JSON.stringify(write(a, {})) === JSON.stringify(write(b, {}))
+  const keyed = (rows) => rows.filter((r) => r.key)
+  const idOf = ({ api, url }) => api + "@" + (address(url) || "")
+
+  // waiting is the sources whose key is still to be typed, as far as the page
+  // can tell: typed holds those taken to have theirs, and is undefined until
+  // magpie has the sign-in
+  const waiting = (rows, typed) => keyed(rows).filter((r) => !typed?.has(idOf(r)))
+
+  // plan is who a search asks first and who stands by
+  function plan({ rows, width, order }) {
+    const n = Math.min(width, rows.length)
+    return { random: order === "random" && n < rows.length, first: rows.slice(0, n), spare: rows.slice(n) }
+  }
+
+  return { DEFAULTS, MOST_SECONDS, address, read, write, check, same, keyed, idOf, waiting, plan }
 })(globalThis.mixCatalog)

@@ -96,7 +96,7 @@ describe("a source that takes its own request", () => {
     expect(err.message).toContain("(turned away)")
     expect(restFor("anysearch", 401).why).toBe("turned away")
     const again = await askSource(one, "q", 6, undefined, f).catch((e) => e)
-    expect(again.message).toBe("every key is resting after a refusal")
+    expect(again.message).toMatch(/^every key is resting after a refusal \(.+, until \d\d:\d\d\)$/)
     expect(f.calls.length).toBe(1)
   })
 
