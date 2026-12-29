@@ -19,6 +19,9 @@ export class ConfigError extends Error {}
 
 export const ids = () => Object.keys(VENDORS).join(", ")
 
+// what the plugin's page is called in magpie's sidebar, in English and Chinese
+export const PAGE = "the Search Mix page (混合搜索)"
+
 export const HOW = 'join sources with "+" in one field, without spaces, commas or semicolons'
 
 // baseURL reads a source's own address: { url } without its closing slash, ""

@@ -14,6 +14,7 @@
 // a status, so magpie doesn't rest the whole key field.
 
 import { createHash } from "node:crypto"
+import { PAGE } from "./config.js"
 import { discard, readText } from "./reply.js"
 import { VENDORS, baseOf, firstRunes, statusReason, validRetryAfter } from "./vendors.js"
 
@@ -179,7 +180,7 @@ async function legacyJSON(v, res, signal) {
 // else (no answer in time, 5xx, a reply it can't read) isn't the key's
 // doing, and no other key is tried
 export async function askSource(source, query, n, signal, fetchImpl = fetch, now = Date.now) {
-  if (source.missingKey) throw new Error("needs its key, typed on the Search Mix page")
+  if (source.missingKey) throw new Error(`needs its key, typed on ${PAGE}`)
   const v = VENDORS[source.vendor]
   const keys = keysInTurn(source, now())
   if (keys.length === 0) throw new Error(restingSaid(source, now()))

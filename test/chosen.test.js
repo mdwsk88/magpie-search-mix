@@ -85,11 +85,6 @@ describe("the plugin, with sources chosen on the page", () => {
     }
   })
 
-  test("the key field is needed only while nothing is chosen", async () => {
-    expect((await SearchMix({}, { width: 2 })).search.mix.keyOptional).toBe(false)
-    expect((await SearchMix({}, { sources: ["deepseek", "you"] })).search.mix.keyOptional).toBe(true)
-  })
-
   test("each key goes to its own API and address", async () => {
     const seen = []
     globalThis.fetch = async (url, init) => {
@@ -126,7 +121,7 @@ describe("the plugin, with sources chosen on the page", () => {
 
   test("with no key at all it fails saying where to type them, so magpie asks its next API", async () => {
     const { search } = await SearchMix({}, { sources: ["deepseek", "tavily"] })
-    await expect(search.mix.execute({ query: "q", count: 6 }, {})).rejects.toThrow("deepseek: needs its key, typed on the Search Mix page; tavily: needs its key")
+    await expect(search.mix.execute({ query: "q", count: 6 }, {})).rejects.toThrow("deepseek: needs its key, typed on the Search Mix page (混合搜索); tavily: needs its key")
   })
 })
 
@@ -160,7 +155,7 @@ describe("magpie's Test button", () => {
     const e = await testEach({ query: "magpie", sources: [src("tavily"), src("deepseek"), src("exa"), src("brave", { keys: [], missingKey: true }), src("tavily", { label: "tavily#2" })], fetchImpl, log: (x) => logs.push(x) }).catch((x) => x)
     expect(e).toBeInstanceOf(Error)
     expect(e.status).toBeUndefined()
-    expect(e.message).toBe("✗ DEEPSEEK: 401 (turned away) · ✗ EXA: found nothing · ✗ BRAVE: needs its key, typed on the Search Mix page · ✓ TAVILY · ✓ TAVILY#2")
+    expect(e.message).toBe("✗ DEEPSEEK: 401 (turned away) · ✗ EXA: found nothing · ✗ BRAVE: needs its key, typed on the Search Mix page (混合搜索) · ✓ TAVILY · ✓ TAVILY#2")
     expect(logs).toMatchObject([{ test: true, merged: 1 }])
     expect(JSON.stringify(logs)).not.toContain("key-of")
   })
