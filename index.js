@@ -7,7 +7,7 @@
 // entry file exports as a plugin.
 
 import { chosenSources, fieldKeys, savedKeys, withKeys } from "./src/chosen.js"
-import { ConfigError, HOW, parseSources } from "./src/config.js"
+import { ConfigError, HOW, PAGE, parseSources } from "./src/config.js"
 import { makeLog } from "./src/log.js"
 import { isTest, mixSearch, testEach } from "./src/mix.js"
 
@@ -18,32 +18,31 @@ export const SearchMix = async (_input, options = {}) => {
   const log = typeof options?.logDir === "string" && options.logDir ? makeLog(options.logDir) : undefined
   const search = (request, ctx, sources, startedAt) =>
     (isTest(request) ? testEach : mixSearch)({ ...request, sources, width, order, perSourceMs, signal: ctx?.abort, log, startedAt })
-  const mix = {
-    name: "magpie-search-mix",
-    keysURL: "https://github.com/mdwsk88/magpie-search-mix#set-it-up",
-  }
 
   const chosen = chosenSources(options)
-  if (!chosen) {
-    mix.keyOptional = false
-    mix.execute = async ({ query, count, key }, ctx) => {
-      const startedAt = performance.now()
-      const sources = parseSources(key)
-      // one source is what magpie hands over when the sources were split
-      // by spaces or commas: magpie takes those as several keys, one a search
-      if (sources.length < 2) throw new ConfigError(`magpie-search-mix needs at least two sources: ${HOW}`)
-      return search({ query, count }, ctx, sources, startedAt)
+  const saved = savedKeys(options)
+  const sourcesOf = (key) => {
+    if (chosen) {
+      if (chosen.error) throw chosen.error
+      return withKeys(chosen.sources, saved, fieldKeys(key))
     }
-    return { search: { mix } }
+    if (!String(key ?? "").trim()) throw new ConfigError(`no sources yet: pick two or more on ${PAGE} in magpie's sidebar, then save`)
+    const sources = parseSources(key)
+    // one source is what magpie hands over when the sources were split
+    // by spaces or commas: magpie takes those as several keys, one a search
+    if (sources.length < 2) throw new ConfigError(`magpie-search-mix needs at least two sources: ${HOW}`)
+    return sources
   }
 
-  // no key is needed in the field then, but one that is there is handed over
-  const saved = savedKeys(options)
-  mix.keyOptional = true
-  mix.execute = async ({ query, count, key }, ctx) => {
-    const startedAt = performance.now()
-    if (chosen.error) throw chosen.error
-    return search({ query, count }, ctx, withKeys(chosen.sources, saved, fieldKeys(key)), startedAt)
+  const mix = {
+    name: "magpie-search-mix",
+    // Its keys are typed on its page, so it is added with nothing typed, before
+    // the page is set up or after. What is in the key field is still handed over.
+    keyOptional: true,
+    execute: async ({ query, count, key }, ctx) => {
+      const startedAt = performance.now()
+      return search({ query, count }, ctx, sourcesOf(key), startedAt)
+    },
   }
   return { search: { mix } }
 }

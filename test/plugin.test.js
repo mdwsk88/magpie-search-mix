@@ -19,12 +19,35 @@ test("the entry exports one function, the plugin: magpie calls every function it
   expect(Object.values(mod).filter((v) => typeof v === "function").length).toBe(1)
 })
 
-test("its search API is named magpie-search-mix, needs its key field, and links how to write it", async () => {
+test("its search API is named magpie-search-mix and is added with nothing typed, set up or not: its keys are its page's", async () => {
   const { SearchMix } = await import("../index.js")
-  const mix = (await SearchMix({}, {})).search.mix
-  expect(mix.name).toBe("magpie-search-mix")
-  expect(mix.keyOptional).toBe(false)
-  expect(mix.keysURL).toMatch(/^https:\/\//)
+  for (const options of [undefined, {}, { width: 2 }, { sources: ["deepseek", "you"] }, { sources: ["nosuch"] }]) {
+    const mix = (await SearchMix({}, options)).search.mix
+    expect(mix.name).toBe("magpie-search-mix")
+    expect(mix.keyOptional).toBe(true)
+    // magpie shows it as "Get a key"
+    expect(mix.keysURL).toBeUndefined()
+  }
+})
+
+test("added before anything is picked, it asks nobody and says where to pick", async () => {
+  const { SearchMix } = await import("../index.js")
+  let calls = 0
+  globalThis.fetch = async () => { calls++; throw new Error("unexpected request") }
+  for (const options of [{}, { sources: [] }, { keys: { you: "y-1" } }]) {
+    const mix = (await SearchMix({}, options)).search.mix
+    // a search, and the one magpie's Test sends
+    for (const request of [{ query: "q", count: 6 }, { query: "q", count: 6, key: "" }, { query: "q", count: 6, key: "  " }, { query: "magpie", count: 1, key: "" }]) {
+      const e = await mix.execute(request, {}).catch((reason) => reason)
+      expect(e).toBeInstanceOf(ConfigError)
+      expect(e.message).toBe("no sources yet: pick two or more on the Search Mix page (混合搜索) in magpie's sidebar, then save")
+      expect(e.status).toBeUndefined()
+    }
+  }
+  expect(calls).toBe(0)
+  // by the names the page has in magpie's sidebar
+  const { title, titles } = pkg.magpie.page
+  expect([title, titles.zh]).toEqual(["Search Mix", "混合搜索"])
 })
 
 test("a search reads its sources from the key field it is handed", async () => {
@@ -100,7 +123,7 @@ test("invalid fields stop before fetch and give safe guidance, including for a s
   const mix = (await SearchMix({})).search.mix
   let calls = 0
   globalThis.fetch = async () => { calls++; throw new Error("unexpected request") }
-  for (const key of ["", ";;", "you", "you++parallel", "HiddenProbe", "you+HiddenProbe%2Fdata",
+  for (const key of [";;", "you", "you++parallel", "HiddenProbe", "you+HiddenProbe%2Fdata",
     "you+HiddenProbe=tavily", "tavily=HiddenProbe+HiddenTail", "you@ftp://HiddenProbe.invalid",
     "tavily=HiddenProbe@https://relay.invalid/?x=HiddenTail+you", "you+brave"]) {
     const e = await mix.execute({ query: "SyntheticProbe", key }).catch((reason) => reason)

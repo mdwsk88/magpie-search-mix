@@ -11,6 +11,7 @@ import { VENDORS } from "../src/vendors.js"
 
 const root = join(import.meta.dir, "..")
 const read = (f) => readFileSync(join(root, "page", f), "utf8")
+const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"))
 const page = {}
 runInNewContext(["catalog.js", "logos.js", "strings.js", "model.js"].map(read).join("\n"), Object.assign(page, { URL }))
 const { mixCatalog: catalog, mixLogos: logos, mixStrings: words, mixModel: model } = page
@@ -131,13 +132,22 @@ describe("its words", () => {
     for (const [, key] of app.matchAll(/\bt\("(\w+)"(?! \+)/g)) expect([key, key in words]).toEqual([key, true])
   })
 
+  test("none sends anyone to a key field: keys are typed here and nowhere else", () => {
+    for (const [key, [zh, en]] of Object.entries(words)) expect([key, /密钥栏|组合串/.test(zh), /key field/i.test(en)]).toEqual([key, false, false])
+  })
+
+  test("how to turn it on is said in the open, not folded away, by the name magpie lists the search API under", () => {
+    const folded = app.match(/h\("details".*/)[0]
+    for (const part of ['told("addOnce")', 'told("others", "asFirst", "asTogether")']) expect([part, app.includes(part), folded.includes(part)]).toEqual([part, true, false])
+    for (const w of words.addOnceHint) expect(w).toContain(pkg.magpie.name)
+  })
+
   test("a source that needs no key says what it gives without one", () => {
     for (const [id, v] of Object.entries(VENDORS)) expect([id, `note_${id}` in words]).toEqual([id, Boolean(v.keyOptional)])
   })
 })
 
 describe("inside magpie", () => {
-  const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"))
   const html = read("index.html")
 
   test("the manifest's page and icon are shipped, and it asks to read nothing of magpie's", () => {

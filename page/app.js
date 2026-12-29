@@ -339,12 +339,14 @@
 
   // ---- the list to add from --------------------------------------------------------
 
+  // The page is drawn anew when its first source comes or its last goes, and the
+  // list with it. It takes two at least, so the list opens again as it was: was.
   let shut // closes the open one
-  function picker(anchor) {
+  function picker(anchor, was) {
     if (shut) return shut()
     const find = h("input", { type: "search", placeholder: t("find"), "aria-label": t("find"), autocomplete: "off", spellcheck: "false", role: "combobox", "aria-expanded": "true", "aria-controls": "opts" })
     const opts = h("div", { class: "opts", id: "opts", role: "listbox", "aria-multiselectable": "true" })
-    const pop = h("div", { class: "pop" }, h("div", { class: "find" }, icon("find", 14), find), opts)
+    const pop = h("div", { class: was ? "pop still" : "pop" }, h("div", { class: "find" }, icon("find", 14), find), opts)
     let at = -1
 
     const has = (id) => draft.rows.some((r) => r.api === id)
@@ -362,10 +364,10 @@
         tile(id), h("span", {}, nameOf(id)), spec.needsURL && h("small", {}, t("needsAddress")), h("span", { class: "tick" }, icon("check", 14)))
       o.addEventListener("pointermove", () => point(shown().indexOf(o)))
       o.addEventListener("click", () => {
+        const now = { q: find.value, at: shown().indexOf(o), top: opts.scrollTop }
         if (has(id)) for (const r of draft.rows.filter((r) => r.api === id)) remove(r)
         else add(id)
-        // the page is drawn anew when its first source comes or its last goes
-        if (!pop.isConnected) return
+        if (!pop.isConnected) return picker(parts.adder, now)
         o.setAttribute("aria-selected", String(has(id)))
         find.focus({ preventScroll: true })
       })
@@ -404,7 +406,12 @@
     anchor.setAttribute("aria-expanded", "true")
     anchor.after(pop)
     pop.style.setProperty("--room", `${Math.max(220, innerHeight - pop.getBoundingClientRect().top - 12)}px`)
+    if (was) find.value = was.q
     fill()
+    if (was) {
+      point(was.at)
+      opts.scrollTop = was.top
+    }
     find.focus({ preventScroll: true })
   }
 
@@ -510,6 +517,7 @@
   }
 
   const row = (key, tool) => h("div", { class: "row pick" }, h("div", { class: "who" }, h("b", {}, t(key)), h("small", {}, t(key + "Hint"))), tool)
+  const told = (key, ...ways) => h("div", { class: "row" }, h("div", { class: "who" }, h("b", {}, t(key)), h("small", {}, t(key + "Hint")), ways.length > 0 && h("ul", {}, ...ways.map((way) => h("li", {}, t(way))))))
   const head = (key, ...tools) => h("div", { class: "head" }, h("span", { class: "label" }, t(key)), ...tools)
 
   function start(ids) {
@@ -520,7 +528,7 @@
 
   function draw() {
     shut?.()
-    const adder = h("button", { type: "button", class: "text", "aria-haspopup": "listbox", "aria-expanded": "false", click: () => picker(adder) }, icon("plus", 13), t("add"))
+    const adder = parts.adder = h("button", { type: "button", class: "text", "aria-haspopup": "listbox", "aria-expanded": "false", click: () => picker(adder) }, icon("plus", 13), t("add"))
     parts.list = h("ul", { class: "list srcs" })
     parts.split = h("li", { class: "split", "aria-hidden": "true" }, t("standby"))
     parts.plan = h("p", { class: "plan" })
@@ -535,8 +543,7 @@
         h("div", { class: "list empty" }, h("h2", {}, t("emptyTitle")), h("p", {}, t("emptyHint")),
           h("div", { class: "presets" },
             preset(["deepseek", "you", "tavily"], nameOf("deepseek") + " + " + nameOf("you"), `${t("presetSpare", { name: nameOf("tavily") })}${lang ? ". " : "。"}${t("presetKeyed")}`),
-            preset(["you", "parallel"], nameOf("you") + " + " + nameOf("parallel"), t("presetFree"))),
-          h("small", {}, t("emptyOld"))),
+            preset(["you", "parallel"], nameOf("you") + " + " + nameOf("parallel"), t("presetFree")))),
         help, parts.bar)
       return bar()
     }
@@ -544,6 +551,8 @@
     app.replaceChildren(
       head("sources", adder), parts.list, parts.plan, parts.lack,
       ...(draft.unknown ? [h("p", { class: "plan" }, t("unknown", { n: draft.unknown }))] : []),
+      head("turnOn"),
+      h("div", { class: "list" }, told("addOnce"), told("others", "asFirst", "asTogether")),
       head("how"),
       h("div", { class: "list" },
         row("width", parts.width),
