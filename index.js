@@ -37,7 +37,10 @@ export const SearchMix = async (_input, options = {}) => {
   const mix = {
     name: "magpie-search-mix",
     // Its keys are typed on its page, so it is added with nothing typed, before
-    // the page is set up or after. What is in the key field is still handed over.
+    // the page is set up or after: magpie asks for none (0.1.8089), and one
+    // that doesn't know "key" takes it as optional. What a key field holds from
+    // before is still handed over.
+    key: false,
     keyOptional: true,
     execute: async ({ query, count, key }, ctx) => {
       const startedAt = performance.now()

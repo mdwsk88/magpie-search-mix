@@ -24,6 +24,8 @@ test("its search API is named magpie-search-mix and is added with nothing typed,
   for (const options of [undefined, {}, { width: 2 }, { sources: ["deepseek", "you"] }, { sources: ["nosuch"] }]) {
     const mix = (await SearchMix({}, options)).search.mix
     expect(mix.name).toBe("magpie-search-mix")
+    // magpie shows no key box for it (0.1.8089); an older one reads keyOptional
+    expect(mix.key).toBe(false)
     expect(mix.keyOptional).toBe(true)
     // magpie shows it as "Get a key"
     expect(mix.keysURL).toBeUndefined()

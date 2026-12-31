@@ -214,6 +214,7 @@
       },
     })
     key.value = row.typed ?? ""
+    const keyNote = h("small")
     const keyHint = h("small")
     const clear = button("text", () => {
       row.typed = key.value = ""
@@ -227,7 +228,7 @@
     })
     url.value = row.url
     const fields = h("div", { class: "fields" },
-      h("label", { for: "key-" + id }, t(spec.keyOptional ? "keyMay" : "key")), h("div", {}, h("div", { class: "with" }, key, clear), keyHint),
+      h("label", { for: "key-" + id }, t(spec.keyOptional ? "keyMay" : "key")), h("div", {}, h("div", { class: "with" }, key, clear), keyNote, keyHint),
       h("label", { for: "url-" + id }, t("address")),
       h("div", {}, url, h("small", {}, spec.needsURL ? t("needsURL") : `${t("addressDefault")}${lang ? ". " : "。"}${t("addressHint")}`)))
     fields.append(button("text", () => {
@@ -263,7 +264,9 @@
       if (key.value !== (row.typed ?? "")) key.value = row.typed ?? "" // saved since, or from a key field pasted whole
       key.placeholder = has ? t("keyKept") : ""
       clear.hidden = !has
-      keyHint.textContent = `${spec.keyOptional && !has ? t("note_" + api) + (lang ? ". " : "。") : ""}${t("keyHint", { to: at ? new URL(at).host : name })}`
+      keyNote.textContent = state === "keyMissing" ? t("keyElsewhere") : state === "free" ? t("note_" + api) : ""
+      keyNote.hidden = has
+      keyHint.textContent = t("keyHint", { to: at ? new URL(at).host : name })
       url.setAttribute("aria-invalid", String(Boolean(wrong)))
       // an address still to be typed is asked for, not told off
       err.textContent = wrong && !(wrong === "needsURL" && el.classList.contains("open") && !url.value) ? t(wrong) : ""
@@ -296,6 +299,15 @@
     glide(parts.list, () => arrange())
     changed()
     views.get(draft.rows[Math.min(i, draft.rows.length - 1)]).grip.focus({ preventScroll: true })
+  }
+
+  // clear takes every source and its key off the page. Like any other change it
+  // is kept only once saved, and Undo brings them back.
+  function clear() {
+    draft = model.blank()
+    draw()
+    parts.adder.focus({ preventScroll: true })
+    say(t("cleared"))
   }
 
   function add(api) {
@@ -517,6 +529,7 @@
   }
 
   const row = (key, tool) => h("div", { class: "row pick" }, h("div", { class: "who" }, h("b", {}, t(key)), h("small", {}, t(key + "Hint"))), tool)
+  const fold = (key, ...kids) => h("details", { class: "help" }, h("summary", {}, icon("chevron", 12), t(key)), ...kids)
   const told = (key, ...ways) => h("div", { class: "row" }, h("div", { class: "who" }, h("b", {}, t(key)), h("small", {}, t(key + "Hint")), ways.length > 0 && h("ul", {}, ...ways.map((way) => h("li", {}, t(way))))))
   const head = (key, ...tools) => h("div", { class: "head" }, h("span", { class: "label" }, t(key)), ...tools)
 
@@ -537,7 +550,7 @@
     parts.bar = h("div", { class: "bar off", role: "group" })
     views.clear()
 
-    const help = h("details", { class: "help" }, h("summary", {}, icon("chevron", 12), t("help")), h("ol", {}, ...["help1", "help2", "help3", "help4"].map((k) => h("li", {}, t(k)))))
+    const help = fold("help", h("ol", {}, ...["help1", "help2", "help3", "help4"].map((k) => h("li", {}, t(k)))))
     if (!draft.rows.length) {
       app.replaceChildren(head("sources", adder),
         h("div", { class: "list empty" }, h("h2", {}, t("emptyTitle")), h("p", {}, t("emptyHint")),
@@ -549,10 +562,10 @@
     }
     const seconds = [...new Set([5, 10, 15, 20, draft.seconds])].sort((a, b) => a - b)
     app.replaceChildren(
-      head("sources", adder), parts.list, parts.plan, parts.lack,
+      head("sources", button("text quiet", clear, t("clear")), adder), parts.list, parts.plan, parts.lack,
       ...(draft.unknown ? [h("p", { class: "plan" }, t("unknown", { n: draft.unknown }))] : []),
       head("turnOn"),
-      h("div", { class: "list" }, told("addOnce"), told("others", "asFirst", "asTogether")),
+      h("div", { class: "list" }, told("addOnce"), told("others", "asFirst", "asTogether"), told("twoSides")),
       head("how"),
       h("div", { class: "list" },
         row("width", parts.width),
@@ -565,7 +578,7 @@
           draft.seconds = n
           changed()
         }))),
-      help, parts.bar)
+      help, fold("removing", h("p", {}, t("removingHint"))), parts.bar)
     changed()
   }
 
