@@ -3,9 +3,14 @@
 globalThis.mixModel = ((catalog) => {
   const DEFAULTS = { width: 2, order: "listed", seconds: 10 }
   const MOST_SECONDS = 25 // a whole search's (src/mix.js)
+  // the sources that answer with no key, in the order their pages did best in
+  // our test (README, "How many pages"). You.com isn't one to count
+  // on: its free search is often refused
+  const FREE = ["keenable", "parallel", "tinyfish", "anysearch"]
   // what a page with no sources offers to start from: the first two asked at
-  // once, a third standing by
-  const MIXES = [["deepseek", "parallel", "tavily"], ["keenable", "parallel"]]
+  // once, the rest standing by. Those need no key, so one whose allowance is
+  // used up is replaced for nothing
+  const MIXES = [["deepseek", "parallel", "keenable"], FREE]
 
   // address is a base URL as the plugin takes it (src/config.js), without its
   // closing slash; null for one it refuses. One with a login is refused here:
@@ -60,8 +65,18 @@ globalThis.mixModel = ((catalog) => {
   // changed has none, so a key never goes where it wasn't typed for.
   const keyOf = (row, keys) => row.typed?.trim() ?? (Object.hasOwn(keys, idOf(row)) ? keys[idOf(row)] : "")
 
+  // keysOf is a row's keys one by one, split as src/chosen.js splits them
+  const keysOf = (row, keys) => [...new Set(keyOf(row, keys).split(/[|\s,;]+/).filter(Boolean))]
+
   // lacking is the rows without the key they need
-  const lacking = ({ rows, keys }) => rows.filter((r) => !catalog[r.api].keyOptional && !keyOf(r, keys))
+  const lacking = ({ rows, keys }) => rows.filter((r) => !catalog[r.api].keyOptional && !keysOf(r, keys).length)
+
+  // lines is keys copied one a line, put as one field takes them (null for
+  // one line): a field of one line would run them together
+  function lines(text) {
+    const each = String(text).split(/[\r\n]+/).map((line) => line.trim()).filter(Boolean)
+    return each.length > 1 ? each.join(each.every(pasted) ? "+" : "|") : null
+  }
 
   // write puts the draft into the options magpie has now, so logDir and
   // whatever else is there stays. No sources clears them and their keys: the
@@ -107,5 +122,21 @@ globalThis.mixModel = ((catalog) => {
     return { random: order === "random" && n < rows.length, first: rows.slice(0, n), spare: rows.slice(n) }
   }
 
-  return { DEFAULTS, MOST_SECONDS, MIXES, address, idOf, read, blank, keyOf, lacking, write, pasted, check, same, plan }
+  // free is who could stand by for nothing when nobody does: the first two of
+  // FREE that aren't there yet
+  function free({ rows, width, order }) {
+    if (rows.length < 2 || rows.length > width || order === "random") return []
+    return FREE.filter((api) => !rows.some((row) => row.api === api)).slice(0, 2)
+  }
+
+  // standBy puts these behind the rest and gives their rows. A width set
+  // beyond the rest is brought down to it, or they would be asked first too
+  function standBy(draft, ids) {
+    const added = ids.map((api) => ({ api, url: "" }))
+    draft.width = Math.min(draft.width, draft.rows.length)
+    draft.rows.push(...added)
+    return added
+  }
+
+  return { DEFAULTS, MOST_SECONDS, FREE, MIXES, address, idOf, read, blank, keyOf, keysOf, lacking, lines, write, pasted, check, same, plan, free, standBy }
 })(globalThis.mixCatalog)

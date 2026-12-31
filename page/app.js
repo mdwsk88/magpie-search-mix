@@ -18,6 +18,7 @@
   // ---- words ----------------------------------------------------------------
 
   const t = (key, vars = {}) => words[key][lang].replace(/\{(\w+)\}/g, (_, k) => vars[k] ?? "")
+  const joined = (names) => names.length < 2 ? names.join() : names.slice(0, -1).join(t("comma")) + t("and") + names.at(-1)
   const nameOf = (id) => (lang === 0 && catalog[id].zh) || catalog[id].name.replace(/ \(.*\)$/, "")
   const namesOf = (rows) => rows.map((r) => nameOf(r.api))
   const say = (text) => { document.getElementById("say").textContent = text }
@@ -212,6 +213,13 @@
         row.typed = key.value
         changed()
       },
+      paste: (e) => {
+        const several = model.lines(e.clipboardData?.getData("text") ?? "")
+        if (!several) return
+        e.preventDefault()
+        key.setRangeText(several, key.selectionStart, key.selectionEnd, "end")
+        key.dispatchEvent(new Event("input"))
+      },
     })
     key.value = row.typed ?? ""
     const keyNote = h("small")
@@ -256,11 +264,12 @@
       el.classList.toggle("spare", spare)
       const at = model.address(row.url)
       host.textContent = at ? new URL(at).host : ""
-      const has = Boolean(model.keyOf(row, draft.keys))
-      const state = has ? "keySet" : spec.keyOptional ? "free" : "keyMissing"
+      const n = model.keysOf(row, draft.keys).length
+      const has = n > 0
+      const state = n > 1 ? "keysSet" : has ? "keySet" : spec.keyOptional ? "free" : "keyMissing"
       tag.classList.toggle("todo", state === "keyMissing")
-      tag.replaceChildren(...(state === "free" ? [] : [icon("key", 13)]), h("span", {}, t(state)))
-      tag.setAttribute("aria-label", `${name}: ${t(state)}`)
+      tag.replaceChildren(...(state === "free" ? [] : [icon("key", 13)]), h("span", {}, t(state, { n })))
+      tag.setAttribute("aria-label", `${name}: ${t(state, { n })}`)
       if (key.value !== (row.typed ?? "")) key.value = row.typed ?? "" // saved since, or from a key field pasted whole
       key.placeholder = has ? t("keyKept") : ""
       clear.hidden = !has
@@ -321,6 +330,15 @@
       changed()
     }
     if (catalog[api].needsURL) views.get(row).open(true)
+  }
+
+  // standBy adds sources that need no key, to take the place of one that can't answer
+  function standBy(ids) {
+    const added = model.standBy(draft, ids)
+    glide(parts.list, () => arrange())
+    changed()
+    views.get(added[0]).grip.focus({ preventScroll: true })
+    say(t("added", { name: joined(ids.map(nameOf)) }))
   }
 
   // arrange puts the rows in the draft's order, the line between those asked
@@ -500,6 +518,9 @@
     const key = random ? "planRandom" : !spare.length ? "planAll" : first.length === 1 ? "planOne" : spare.length === 1 ? "planSome" : "planSpares"
     parts.plan.hidden = draft.rows.length < 2
     parts.plan.replaceChildren(...spoken(key, vars))
+    const free = model.free(draft)
+    parts.spare.hidden = !free.length
+    parts.spare.replaceChildren(...(free.length ? [h("span", {}, t("noSpare")), button("text pill", () => standBy(free), icon("plus", 12), t("addFree", { names: joined(free.map(nameOf)) }))] : []))
     const lacking = [...new Set(namesOf(model.lacking(draft)))]
     parts.lack.hidden = !lacking.length
     parts.lack.replaceChildren(h("span", { class: "dot" }), h("span", {}, ...spoken("lacking", { names: lacking })))
@@ -540,9 +561,9 @@
   // preset is one of model.MIXES. Its words are read off it, so another mix is
   // put there alone.
   function preset(ids) {
-    const [one, two, spare] = ids.map(nameOf)
+    const [one, two, ...spares] = ids.map(nameOf)
     const keyed = ids.filter((id) => !catalog[id].keyOptional).map(nameOf)
-    const hint = [spare && t("presetSpare", { name: spare }), keyed.length ? t("presetKeyed", { names: keyed.join(t("and")) }) : t("presetFree")]
+    const hint = [keyed.length ? t("presetKeyed", { names: joined(keyed) }) : t("presetFree"), spares.length && t("presetSpare", { names: joined(spares) })]
     return button("preset", () => start(ids), h("span", { class: "logos" }, ...ids.map(tile)), h("b", {}, `${one} + ${two}`), h("small", {}, hint.filter(Boolean).join(lang ? ". " : "。")))
   }
 
@@ -552,6 +573,7 @@
     parts.list = h("ul", { class: "list srcs" })
     parts.split = h("li", { class: "split", "aria-hidden": "true" }, t("standby"))
     parts.plan = h("p", { class: "plan" })
+    parts.spare = h("p", { class: "plan offer" })
     parts.width = h("div")
     parts.lack = h("p", { class: "plan lack" })
     parts.bar = h("div", { class: "bar off", role: "group" })
@@ -567,7 +589,7 @@
     }
     const seconds = [...new Set([5, 10, 15, 20, draft.seconds])].sort((a, b) => a - b)
     app.replaceChildren(
-      head("sources", button("text quiet", clear, t("clear")), adder), parts.list, parts.plan, parts.lack,
+      head("sources", button("text quiet", clear, t("clear")), adder), parts.list, parts.plan, parts.spare, parts.lack,
       ...(draft.unknown ? [h("p", { class: "plan" }, t("unknown", { n: draft.unknown }))] : []),
       head("turnOn"),
       h("div", { class: "list" }, told("addOnce"), told("others", "asFirst", "asTogether"), told("twoSides")),

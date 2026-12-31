@@ -18,7 +18,7 @@ import { REST } from "./vendors-rest.js"
 import { MCP } from "./vendors-mcp.js"
 
 export { discard }
-export const VERSION = "0.8.1"
+export const VERSION = "0.9.0"
 export const USER_AGENT = `magpie-search-mix/${VERSION} (+https://github.com/mdwsk88/magpie-search-mix)`
 
 // the most of a page's text passed on; magpie cuts it again to its own limit
@@ -28,8 +28,9 @@ export const PAGE_TEXT = 1500
 
 const ENTITIES = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " }
 
-// plain is text without the tags some APIs mark matches with (Brave's
-// <strong>), its common HTML entities decoded, on one line
+// plain is text without the marks some APIs put around matches (Brave's
+// <strong>, Baidu's control characters), its common HTML entities decoded, on
+// one line
 export function plain(s) {
   return String(s ?? "")
     .replace(/<[^>]*>/g, "")
@@ -38,6 +39,7 @@ export function plain(s) {
       const cp = e[1] === "x" || e[1] === "X" ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10)
       return Number.isInteger(cp) && cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : m
     })
+    .replace(/[\u0000-\u0008\u000e-\u001f\u007f]/g, "")
     .split(/\s+/)
     .filter(Boolean)
     .join(" ")
@@ -84,7 +86,9 @@ export function failure(status, message, retryAfter) {
 }
 
 // callJSON sends a JSON HTTP request without following redirects or echoing upstream error bodies.
-export async function callJSON(fetchImpl, { url, init }, signal, { fixed = {} } = {}) {
+// spent is how an API says a key is out of credit when not by a 402: a status and the words
+// that come with it, looked for and never said.
+export async function callJSON(fetchImpl, { url, init }, signal, { fixed = {}, spent } = {}) {
   let res
   try {
     res = await fetchImpl(url, { ...init, signal, redirect: "manual" })
@@ -98,7 +102,9 @@ export async function callJSON(fetchImpl, { url, init }, signal, { fixed = {} } 
   }
   if (res.status < 200 || res.status >= 300) {
     const retryAfter = res.headers?.get?.("retry-after") ?? ""
+    const outOfCredit = spent?.status === res.status && spent.words.test(await readText(res, signal).catch(() => ""))
     discard(res)
+    if (outOfCredit) throw failure(402, `${res.status}: its credits are used up`)
     throw failure(res.status, fixed[res.status] ?? statusReason(res.status), retryAfter)
   }
   const body = await readText(res, signal)
@@ -236,6 +242,13 @@ function wsaPages(j) {
   return out
 }
 
+// Baidu leaves references out when it found nothing
+function qianfanPages(j) {
+  const hits = field(j, "references") ?? []
+  if (!Array.isArray(hits)) throw new Error("no references in it")
+  return hits.map((h) => webPage(field(h, "title"), field(h, "url"), str(field(h, "content")) || field(h, "snippet"), field(h, "date"))).filter(Boolean)
+}
+
 // ---- errors sent with a 200 ---------------------------------------------------
 
 // The code can change the HTTP status for key rotation. Only known codes may
@@ -277,6 +290,26 @@ function wsaError(j, status) {
   return {
     status: mapped ?? (status < 300 ? 502 : status),
     code: WSA_CODES.has(raw) ? raw : mapped ? head : "",
+  }
+}
+
+// Baidu's gateway says what went wrong by a number, its search by a word, some
+// of them with a 200. The day's free searches used up and an account in arrears
+// come as 429, but wait for tomorrow or a payment as a 402 does.
+const QIANFAN_STATUS = new Map([
+  ["216003", 401], ["276002", 403], ["276003", 403], ["276004", 403],
+  ["QUOTA_USER_DAILY_FREE", 402], ["BILLING_INSUFFICIENT_BALANCE", 402],
+  ["276001", 429], ["RATE_LIMIT_SEARCH_QPS", 429],
+])
+const QIANFAN_CODES = new Set(["InternalError", "InvalidArgument"])
+
+function qianfanError(j, status) {
+  const code = str(field(j, "code"))
+  if (code === "" || code === "0") return null
+  const mapped = QIANFAN_STATUS.get(code)
+  return {
+    status: mapped ?? (status < 300 ? 502 : status),
+    code: mapped || QIANFAN_CODES.has(code) ? code : "",
   }
 }
 
@@ -373,6 +406,17 @@ export const VENDORS = {
     request: ({ base, key, query, n }) => post(`${base}/SearchPro`, { Query: query, Cnt: wsaCntFor(n) }, bearer(key)),
     pages: wsaPages,
     inBodyError: wsaError,
+  },
+  qianfan: {
+    name: "Baidu Qianfan",
+    zh: "百度千帆",
+    base: "https://qianfan.baidubce.com",
+    paths: ["/v2/ai_search/web_search"],
+    // of a longer query it reads the first 72 characters, a Chinese one as two
+    request: ({ base, key, query, n }) =>
+      post(`${base}/v2/ai_search/web_search`, { messages: [{ role: "user", content: query }], search_source: "baidu_search_v2", resource_type_filter: [{ type: "web", top_k: n }] }, bearer(key)),
+    pages: qianfanPages,
+    inBodyError: qianfanError,
   },
   searxng: {
     name: "SearXNG",

@@ -7,6 +7,7 @@ globalThis.mixStrings = {
   standby: ["候补", "Standby"],
   keyMissing: ["填密钥", "Add its key"],
   keySet: ["已填密钥", "Key set"],
+  keysSet: ["{n} 把密钥", "{n} keys set"],
   free: ["免密钥", "No key"],
   settings: ["{name} 的设置", "Settings for {name}"],
   remove: ["移除 {name}", "Remove {name}"],
@@ -22,7 +23,7 @@ globalThis.mixStrings = {
   keyMay: ["密钥（可选）", "Key (optional)"],
   keyKept: ["已保存，输入新的会替换", "Saved. Type another to replace it"],
   keyElsewhere: ["「联网搜索」里填过的密钥不会带过来，要从那边复制，再粘贴到这里", "A key typed in Web search isn't brought over: copy it there and paste it here"],
-  keyHint: ["只发给 {to}，存在这台电脑的 Magpie 插件设置里。多把密钥用 | 分开", "Sent to {to} only, and kept in magpie's plugin settings on this computer. Several are split by |"],
+  keyHint: ["只发给 {to}，存在这台电脑的 Magpie 插件设置里。有几把就都填上，用 | 分开：轮流用，哪把额度用完就先跳过", "Sent to {to} only, and kept in magpie's plugin settings on this computer. With several, type them all, split by |: they take turns, and one out of quota is passed over"],
   clearKey: ["清除", "Clear"],
   spread: ["已填好 {n} 个来源", "{n} sources filled in"],
   lacking: ["{names} 还没填密钥。没有密钥的来源，搜索时会跳过。", "No key yet for {names}. Searches pass by a source without one."],
@@ -31,11 +32,13 @@ globalThis.mixStrings = {
   badURL: ["要以 http:// 或 https:// 开头，不带账号、? 和 #", "Start with http:// or https://, without a login, ? or #"],
   twice: ["这个来源和上面的重复了，换个地址或移除", "This source is already in the list. Change its address or remove it"],
 
-  planOne: ["每次搜索先问 {first}；失败、没结果或超过 {s} 秒，就依次换 {spare}。", "Each search asks {first}. If it fails, finds nothing or takes over {s} seconds, {spare} take its place in turn."],
-  planSome: ["每次搜索先同时问 {first}；有一家失败、没结果或超过 {s} 秒，就换 {spare}。", "Each search asks {first} together. If one fails, finds nothing or takes over {s} seconds, {spare} takes its place."],
-  planSpares: ["每次搜索先同时问 {first}；有一家失败、没结果或超过 {s} 秒，就依次换 {spare}。", "Each search asks {first} together. If one fails, finds nothing or takes over {s} seconds, {spare} take its place in turn."],
+  planOne: ["每次搜索先问 {first}。它额度用完、出错、没结果或超过 {s} 秒，就依次换 {spare}，恢复后再换回来。", "Each search asks {first}. If it is out of quota, fails, finds nothing or takes over {s} seconds, {spare} take its place in turn, until it works again."],
+  planSome: ["每次搜索先同时问 {first}。哪家额度用完、出错、没结果或超过 {s} 秒，就换 {spare}，恢复后再换回来。", "Each search asks {first} together. If one is out of quota, fails, finds nothing or takes over {s} seconds, {spare} takes its place, until it works again."],
+  planSpares: ["每次搜索先同时问 {first}。哪家额度用完、出错、没结果或超过 {s} 秒，就依次换 {spare}，恢复后再换回来。", "Each search asks {first} together. If one is out of quota, fails, finds nothing or takes over {s} seconds, {spare} take its place in turn, until it works again."],
   planAll: ["每次搜索同时问 {first}，结果合并去重。", "Each search asks {first} together and merges their results without repeats."],
-  planRandom: ["每次搜索随机挑 {n} 家来问；有一家失败、没结果或超过 {s} 秒，就换另一家。", "Each search asks {n} picked at random. If one fails, finds nothing or takes over {s} seconds, another takes its place."],
+  planRandom: ["每次搜索随机挑 {n} 家来问。哪家额度用完、出错、没结果或超过 {s} 秒，就换另一家，恢复后再轮到它。", "Each search asks {n} picked at random. If one is out of quota, fails, finds nothing or takes over {s} seconds, another takes its place, until it works again."],
+  noSpare: ["还没有候补，哪家额度用完就少一家。", "Nobody stands by, so one out of quota isn't replaced."],
+  addFree: ["加上免费候补 {names}", "Add {names} to stand by, free"],
   and: [" 和 ", " and "],
   comma: ["、", ", "],
 
@@ -71,10 +74,10 @@ globalThis.mixStrings = {
   removingHint: ["删除插件时，Magpie 会把这里的来源和密钥留在这台电脑上，重新安装就自动恢复。不想留：先点上面的「清空」并保存，再去删除。", "When the plugin is removed, magpie keeps these sources and keys on this computer and puts them back when it is installed again. To leave nothing behind, press Clear above and save, then remove it."],
 
   emptyTitle: ["选两家以上，一次问多家", "Pick two or more to ask at once"],
-  emptyHint: ["从常用组合开始，或者自己挑", "Start from a common mix, or pick your own"],
-  presetKeyed: ["{names} 要密钥", "{names} need keys"],
-  presetFree: ["不用密钥，马上能用", "No keys, ready to use"],
-  presetSpare: ["{name} 候补", "{name} on standby"],
+  emptyHint: ["从常用组合开始，或者自己挑。哪家额度用完，候补自动顶上", "Start from a common mix, or pick your own. When one runs out of quota, the next takes over"],
+  presetKeyed: ["{names} 要密钥", "Key needed for {names}"],
+  presetFree: ["不用密钥", "No keys"],
+  presetSpare: ["用完自动换 {names}", "{names} on standby for when one runs out"],
 
   find: ["搜索名称", "Find a source"],
   groupFree: ["不用密钥", "No key needed"],
@@ -96,9 +99,9 @@ globalThis.mixStrings = {
 
   // what an API that needs no key gives without one
   note_you: ["免费搜索每天约 100 次，常被限流。填密钥更稳", "Its free search allows about 100 a day and is often rate limited. A key is steadier"],
-  note_anysearch: ["不填密钥用公共搜索，额度较小", "Without a key it uses the public search, with a smaller allowance"],
+  note_anysearch: ["不填密钥每天约 20 次，适合当候补", "About 20 searches a day without a key: best on standby"],
   note_parallel: ["不填密钥用匿名搜索，填了走正式接口", "Without a key it searches anonymously, with one through its API"],
-  note_tinyfish: ["不填密钥用匿名搜索，填了走正式接口", "Without a key it searches anonymously, with one through its API"],
+  note_tinyfish: ["不填密钥用匿名搜索，次数不多，适合当候补；填了走正式接口", "Without a key it searches anonymously, not many times: best on standby. With one it searches through its API"],
   note_keenable: ["不填密钥用公共接口", "Without a key it uses the public endpoint"],
   note_searxng: ["你的 SearXNG 设了访问密钥才需要", "Only if your SearXNG asks for one"],
 }

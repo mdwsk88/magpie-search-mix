@@ -214,7 +214,9 @@ export const REST = {
     base: "https://google.serper.dev",
     paths: ["/search"],
     async execute({ base, key, query, n, signal, fetchImpl }) {
-      const json = await call(fetchImpl, post(`${base}/search`, { q: query, num: n }, { "X-API-KEY": key }), signal)
+      const json = await call(fetchImpl, post(`${base}/search`, { q: query, num: n }, { "X-API-KEY": key }), signal, {
+        spent: { status: 400, words: /not enough credits/i },
+      })
       const word = field(json, "message")
       if (word !== null && word !== undefined || field(json, "error") !== null && field(json, "error") !== undefined) throw upstreamError("serper")
       const hits = field(json, "organic")
