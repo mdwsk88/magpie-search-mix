@@ -8,7 +8,7 @@
 
 ![混合搜索页面](https://raw.githubusercontent.com/mdwsk88/magpie-search-mix/main/docs/page.zh-CN.png)
 
-两家混合往往比只用一家更准：比如 DeepSeek 找中文网页可能更好，Tavily 或 You.com 找其他网页可能更好。在[一次小规模测试](#最多给几条)里，DeepSeek 和 You.com 交替的得分比只用其中任何一家都高。
+两家混合往往比只用一家更准：比如 DeepSeek 找中文网页可能更好，Tavily 找其他网页可能更好。在[一次小规模测试](#最多给几条)里，Keenable 和 Parallel 交替的得分比只用其中任何一家都高，而且这两家都不用密钥。
 
 这是 mdwsk88 写的非官方社区插件，不属于 magpie。
 
@@ -34,7 +34,7 @@ magpie v0.1.3199 及以后的版本自己也能混合搜索，两者的区别见
 | `brave` | Brave Search | 需要 |
 | `exa` | Exa | 需要 |
 | `firecrawl` | Firecrawl | 需要 |
-| `you` | You.com | 可选：不填用免费搜索（每个网络地址每天 100 次） |
+| `you` | You.com | 可选：不填用免费搜索（每个网络地址每天 100 次，常被限流） |
 | `deepseek` | DeepSeek 搜索 | 需要 |
 | `volcengine` | 豆包搜索（火山引擎） | 需要 |
 | `wsa` | 元宝搜索（腾讯云） | 需要 |
@@ -81,7 +81,7 @@ magpie plugin add github:mdwsk88/magpie-search-mix
 标着 **填密钥** 的来源需要密钥。点它，粘贴密钥，最后点 **保存**。没有密钥的来源会被跳过。
 
 - 同一家有多把密钥时，用 `|` 分开。它们轮流使用，被拒的先暂停。
-- You.com、Parallel 这类来源不填密钥也能用，填了就用你自己的。
+- Keenable、Parallel 这类来源不填密钥也能用，填了就用你自己的。
 - 每行右边的设置里，可以把地址换成你自己的中转或网关。密钥跟着地址走：换了地址要重新填，原来的不会发过去。
 - 保存过的密钥不再显示，输入新的会替换它。
 - 在 magpie 的 **联网搜索** 里填过的密钥不会带过来：点那边密钥旁的复制按钮，再粘贴到这里。
@@ -97,7 +97,7 @@ magpie 把新加的排在最后，问到第一家有结果的搜索 API 就停�
 
 如果只想让列表里已有的几家一起搜，用不着这个插件，见 [magpie 自带的混合模式](#magpie-自带的混合模式)。
 
-点插件那一行的 **测试**，会向每一家各搜一次。都正常时显示用时；有问题时写明是哪一家、什么原因，例如 `✗ You.com: 429 (rate limited) · ✓ DeepSeek · ✓ Tavily`。
+点插件那一行的 **测试**，会向每一家各搜一次。都正常时显示用时；有问题时写明是哪一家、什么原因，例如 `✗ Tavily: 429 (rate limited) · ✓ DeepSeek · ✓ Parallel`。
 
 ### 和列表里的搜索 API 重合时
 
@@ -145,7 +145,7 @@ magpie 把新加的排在最后，问到第一家有结果的搜索 API 就停�
 来源和密钥也可以从命令行写进 magpie-search-mix 的密钥栏，用 `+` 连接：
 
 ```sh
-magpie search add magpie-search-mix:mix 'deepseek=sk-…+you+tavily=tvly-…'
+magpie search add magpie-search-mix:mix 'deepseek=sk-…+parallel+tavily=tvly-…'
 magpie search move magpie-search-mix:mix 1
 ```
 
@@ -161,7 +161,7 @@ magpie v0.1.8089 以前的版本，也可以把这一串直接填进 **联网搜
 
 | 例子 | 含义 |
 |---|---|
-| `you` | You.com 免费搜索 |
+| `keenable` | Keenable 的公共接口，不用密钥 |
 | `anysearch` | AnySearch 的公共搜索，不用密钥 |
 | `parallel` | Parallel 的匿名 MCP 搜索 |
 | `tavily=tvly-a\|tvly-b` | Tavily 两把密钥轮流用；被拒的那把先暂停 |
@@ -183,7 +183,7 @@ magpie plugin options magpie-search-mix '{"width": 3, "order": "random"}'
 
 | 选项 | 默认 | 含义 |
 |---|---|---|
-| `sources` | 无 | 页面里选的来源，例如 `["deepseek", "you", {"api": "searxng", "url": "https://searx.example.com"}]` |
+| `sources` | 无 | 页面里选的来源，例如 `["deepseek", "parallel", {"api": "searxng", "url": "https://searx.example.com"}]` |
 | `keys` | 无 | 页面里填的密钥，按来源存放，例如 `{"deepseek": "…", "tavily@https://relay.example.com": "…"}` |
 | `width` | `2` | 同时问几个来源 |
 | `order` | `"listed"` | 问来源的顺序：`"listed"` 按列出的顺序；`"random"` 每次搜索先随机打乱。`{"width": 1, "order": "random"}` 就是每次随机问一家，失败时由下一家顶上 |
@@ -206,20 +206,24 @@ magpie 交给智能体的搜索结果，不会超过这次搜索要的条数。C
 
 | 6 条结果来自 | 得分 |
 |---|---|
-| DeepSeek 和 You.com 交替 | 111 |
-| 只用 You.com | 108 |
-| DeepSeek、You.com、Tavily 交替 | 108 |
+| Keenable 和 Parallel 交替 | 117 |
+| DeepSeek 和 Parallel 交替 | 112 |
+| Keenable、Parallel、Tavily 交替 | 112 |
+| 只用 Parallel | 111 |
+| 只用 Keenable | 110 |
 | 只用 Tavily | 101 |
 | 只用 DeepSeek | 94 |
 
-只给 6 条时，加入第三家多半会把前两家的好结果挤掉，所以 `width` 默认是 2。单独用时哪家最好会随题目变化：之前一组 20 题是 Tavily，这 60 题是 You.com。混合哪两家也有影响：Tavily 和 DeepSeek 交替在这组题里只有 106 分。实际效果取决于你的问题。
+DeepSeek 和 Tavily 的结果搜于 2026 年 10 月；Keenable 和 Parallel 搜于 12 月，用的是免密钥搜索。
+
+只给 6 条时，加入第三家多半会把前两家的好结果挤掉，所以 `width` 默认是 2。混合哪两家也有影响：Tavily 和 DeepSeek 交替在这组题里只有 106 分。换一组题目，名次可能会变，实际效果取决于你的问题。
 
 ## magpie 自带的混合模式
 
 magpie v0.1.3199 起，可以把它自己「联网搜索」列表里配好的搜索 API 混合起来用，来自 [yetone/magpie#2845](https://github.com/yetone/magpie/issues/2845)。默认关闭。要混合全部已启用的搜索 API，在 **设置 › 模型 › 高级** 把 **搜索 API 的调用方式** 改成 **同时调用**。只混合其中几家，或者关掉，用命令行：
 
 ```sh
-magpie search mix deepseek,you,tavily
+magpie search mix deepseek,tavily
 magpie search mix off
 ```
 
@@ -241,7 +245,7 @@ magpie search mix off
 
 ```sh
 bun test
-SEARCH_MIX_SOURCES='you+tavily=tvly-…' bun scripts/try.js "一个问题"
+SEARCH_MIX_SOURCES='keenable+parallel' bun scripts/try.js "一个问题"
 ```
 
 `scripts/try.js` 用真实接口跑一次搜索，打印每个来源的情况和合并后的结果，不打印密钥。

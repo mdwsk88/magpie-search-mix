@@ -1,5 +1,5 @@
 // Try one search with real APIs, outside magpie, and see what each source did:
-//   SEARCH_MIX_SOURCES='you+tavily=tvly-…' bun scripts/try.js "a question" [count] [width] [order]
+//   SEARCH_MIX_SOURCES='parallel+tavily=tvly-…' bun scripts/try.js "a question" [count] [width] [order]
 // The sources are written as in magpie-search-mix's key field. No key is printed.
 
 import { parseSources } from "../src/config.js"
@@ -7,7 +7,7 @@ import { mixSearch } from "../src/mix.js"
 
 const [query, count, width, order] = process.argv.slice(2)
 if (!query || !process.env.SEARCH_MIX_SOURCES) {
-  console.error(`usage: SEARCH_MIX_SOURCES='you+tavily=<key>' bun scripts/try.js "a question" [count] [width] [order]`)
+  console.error(`usage: SEARCH_MIX_SOURCES='parallel+tavily=<key>' bun scripts/try.js "a question" [count] [width] [order]`)
   process.exit(2)
 }
 const sources = parseSources(process.env.SEARCH_MIX_SOURCES)

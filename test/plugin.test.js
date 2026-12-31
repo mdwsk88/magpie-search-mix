@@ -1,7 +1,8 @@
 import { afterEach, expect, test } from "bun:test"
 import { readFileSync, readdirSync } from "node:fs"
 import { join } from "node:path"
-import { ConfigError } from "../src/config.js"
+import { chosenSources } from "../src/chosen.js"
+import { ConfigError, parseSources } from "../src/config.js"
 import { resetState } from "../src/mix.js"
 import { VENDORS, VERSION } from "../src/vendors.js"
 
@@ -161,6 +162,24 @@ test("every option its READMEs list is one magpie shows in its options", () => {
     expect(listed.length).toBeGreaterThan(0)
     expect(Object.keys(pkg.magpie.options).sort()).toEqual([...listed].sort())
   }
+})
+
+test("every example is one it takes, the same in both READMEs, and none leans on You.com, whose free search is often refused", () => {
+  const chosen = (list) => {
+    const { sources, error } = chosenSources({ sources: list })
+    expect(error).toBeUndefined()
+    return sources.map((s) => s.vendor)
+  }
+  const [en, zh] = [["README.md", "Without the page"], ["README.zh-CN.md", "不用页面"]].map(([readme, heading]) => {
+    const text = readFileSync(join(root, readme), "utf8")
+    const section = text.split(/^##+ /m).find((s) => s.startsWith(heading + "\n"))
+    const typed = [...text.matchAll(/(?:magpie-search-mix:mix |SEARCH_MIX_SOURCES=)'(.+?)'/g), ...section.matchAll(/^\| `(.+?)` \|/gm)].map((m) => m[1].replaceAll("\\|", "|"))
+    const picked = [...text.matchAll(/`(\["\w+".+?\])`/g)].map((m) => JSON.parse(m[1]))
+    expect([readme, typed.length, picked.length]).toEqual([readme, 9, 1])
+    return [...typed.map((field) => parseSources(field).map((s) => s.vendor)), ...picked.map(chosen)]
+  })
+  expect(zh).toEqual(en)
+  for (const vendors of [chosen(pkg.magpie.options.sources), ...en]) expect(vendors).not.toContain("you")
 })
 
 test("its summary fits the two lines of its card in magpie, in each language, and so does its description", () => {

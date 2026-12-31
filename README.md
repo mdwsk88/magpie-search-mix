@@ -8,7 +8,7 @@ Pick the sources, their order and their keys on a page in magpie's sidebar. Ther
 
 ![The Search Mix page](https://raw.githubusercontent.com/mdwsk88/magpie-search-mix/main/docs/page.png)
 
-Two mixed are often more accurate than one alone: DeepSeek, for example, may do better on Chinese pages, and Tavily or You.com on the rest. In [a small test](#how-many-pages), DeepSeek and You.com in turn scored higher than either alone.
+Two mixed are often more accurate than one alone: DeepSeek, for example, may do better on Chinese pages, and Tavily on the rest. In [a small test](#how-many-pages), Keenable and Parallel in turn scored higher than either alone, and neither needs a key.
 
 An unofficial community plugin by mdwsk88. It is not part of magpie.
 
@@ -34,7 +34,7 @@ Each one is asked, and its reply read, the way magpie asks the same API in its o
 | `brave` | Brave Search | needed |
 | `exa` | Exa | needed |
 | `firecrawl` | Firecrawl | needed |
-| `you` | You.com | optional: without one, its free search (100 a day for each address) |
+| `you` | You.com | optional: without one, its free search (100 a day for each address, and often rate limited) |
 | `deepseek` | DeepSeek search | needed |
 | `volcengine` | Doubao Search (Volcengine) | needed |
 | `wsa` | Yuanbao Search (Tencent Cloud) | needed |
@@ -81,7 +81,7 @@ Start from a common mix, or pick your own with **Add a source**: two at least. D
 A source marked **Add its key** needs one. Press that, paste the key, and press **Save** at the end. A source without its key is passed by.
 
 - Several keys for one source are split by `|`. They are used in turn, and one that is refused rests.
-- A source such as You.com or Parallel works without a key. Given one, it uses yours.
+- A source such as Keenable or Parallel works without a key. Given one, it uses yours.
 - The settings at the right of a row take an address of your own, such as a relay or gateway. A key goes with its address: at another one it has to be typed again, and the one saved isn't sent there.
 - A key saved is not shown again. Type another to replace it.
 - A key typed in magpie's **Web search** isn't brought over: press the copy button beside it there, and paste it here.
@@ -97,7 +97,7 @@ magpie puts what is added last in its list, and stops at the first search API th
 
 To have only the search APIs already in the list asked together, you don't need the plugin: see [magpie's own mix mode](#magpies-own-mix-mode).
 
-Press **Test** on the plugin's row and every source is searched once. When all answer, it shows the time they took. When one doesn't, it says which and why: `✗ You.com: 429 (rate limited) · ✓ DeepSeek · ✓ Tavily`.
+Press **Test** on the plugin's row and every source is searched once. When all answer, it shows the time they took. When one doesn't, it says which and why: `✗ Tavily: 429 (rate limited) · ✓ DeepSeek · ✓ Parallel`.
 
 ### When the list has the same search APIs
 
@@ -145,7 +145,7 @@ If it is removed already, install it once more and do the same.
 The sources and their keys can also be written in magpie-search-mix's key field from a terminal, joined by `+`:
 
 ```sh
-magpie search add magpie-search-mix:mix 'deepseek=sk-…+you+tavily=tvly-…'
+magpie search add magpie-search-mix:mix 'deepseek=sk-…+parallel+tavily=tvly-…'
 magpie search move magpie-search-mix:mix 1
 ```
 
@@ -161,7 +161,7 @@ The key field holds the sources in the order they are asked (unless the `order` 
 
 | Example | Meaning |
 |---|---|
-| `you` | You.com's free search |
+| `keenable` | Keenable's public endpoint, no key |
 | `anysearch` | AnySearch's public search, no key |
 | `parallel` | Parallel's keyless MCP search |
 | `tavily=tvly-a\|tvly-b` | Tavily with two keys, taking turns; a refused one rests |
@@ -183,7 +183,7 @@ magpie plugin options magpie-search-mix '{"width": 3, "order": "random"}'
 
 | Option | Default | Meaning |
 |---|---|---|
-| `sources` | none | the sources picked on the page, such as `["deepseek", "you", {"api": "searxng", "url": "https://searx.example.com"}]` |
+| `sources` | none | the sources picked on the page, such as `["deepseek", "parallel", {"api": "searxng", "url": "https://searx.example.com"}]` |
 | `keys` | none | the keys typed on the page, by source: `{"deepseek": "…", "tavily@https://relay.example.com": "…"}` |
 | `width` | `2` | how many sources are asked at once |
 | `order` | `"listed"` | the order the sources are asked in: `"listed"`, as they are listed; `"random"`, shuffled anew for each search. `{"width": 1, "order": "random"}` asks one source at random each time, the next taking its place if it fails |
@@ -206,20 +206,24 @@ In a small personal test of 60 questions, each with a known answer and official 
 
 | 6 pages from | Score |
 |---|---|
-| DeepSeek and You.com, in turn | 111 |
-| You.com alone | 108 |
-| DeepSeek, You.com and Tavily, in turn | 108 |
+| Keenable and Parallel, in turn | 117 |
+| DeepSeek and Parallel, in turn | 112 |
+| Keenable, Parallel and Tavily, in turn | 112 |
+| Parallel alone | 111 |
+| Keenable alone | 110 |
 | Tavily alone | 101 |
 | DeepSeek alone | 94 |
 
-With only 6 pages, a third source mostly pushes out good pages of the first two, which is why `width` is 2. Which API was best alone changed with the questions: Tavily on an earlier set of 20, You.com on these 60. Which two you mix matters too: Tavily and DeepSeek in turn scored 106 here. Your results will depend on your questions.
+DeepSeek and Tavily were searched in October 2026; Keenable and Parallel in December, without a key.
+
+With only 6 pages, a third source mostly pushes out good pages of the first two, which is why `width` is 2. Which two you mix matters too: Tavily and DeepSeek in turn scored 106 here. With other questions the order may change, so your results will depend on yours.
 
 ## magpie's own mix mode
 
 magpie v0.1.3199 and later can mix the search APIs set up in its own Web search list, from [yetone/magpie#2845](https://github.com/yetone/magpie/issues/2845). It is off by default. To mix every enabled search API, set **Ask the search APIs** to **All at once** in **Settings › Models › Advanced**. To mix only some of them, or to turn it off, use a terminal:
 
 ```sh
-magpie search mix deepseek,you,tavily
+magpie search mix deepseek,tavily
 magpie search mix off
 ```
 
@@ -241,7 +245,7 @@ Each search costs one search on every source asked: two by default, more when on
 
 ```sh
 bun test
-SEARCH_MIX_SOURCES='you+tavily=tvly-…' bun scripts/try.js "a question"
+SEARCH_MIX_SOURCES='keenable+parallel' bun scripts/try.js "a question"
 ```
 
 `scripts/try.js` runs one search with real APIs and prints what each source did and the merged pages, never a key.
