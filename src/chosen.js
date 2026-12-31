@@ -3,7 +3,7 @@
 // The page saves both in the plugin's options. magpie keeps those in a file
 // only its user can read (plugins.json), as it does its own keys:
 //
-//   "sources": ["deepseek", "you", { "api": "searxng", "url": "https://searx.example.com" }]
+//   "sources": ["deepseek", "parallel", { "api": "searxng", "url": "https://searx.example.com" }]
 //   "keys": { "deepseek": "sk-…", "tavily@https://relay.example.com": "tvly-a|tvly-b" }
 //
 // A key is kept for its source and address together, so a source moved to

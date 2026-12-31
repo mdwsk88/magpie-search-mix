@@ -537,7 +537,14 @@
     draft.rows = ids.map((api) => ({ api, url: "" }))
     draw()
   }
-  const preset = (ids, text, hint) => button("preset", () => start(ids), h("span", { class: "logos" }, ...ids.map(tile)), h("b", {}, text), h("small", {}, hint))
+  // preset is one of model.MIXES. Its words are read off it, so another mix is
+  // put there alone.
+  function preset(ids) {
+    const [one, two, spare] = ids.map(nameOf)
+    const keyed = ids.filter((id) => !catalog[id].keyOptional).map(nameOf)
+    const hint = [spare && t("presetSpare", { name: spare }), keyed.length ? t("presetKeyed", { names: keyed.join(t("and")) }) : t("presetFree")]
+    return button("preset", () => start(ids), h("span", { class: "logos" }, ...ids.map(tile)), h("b", {}, `${one} + ${two}`), h("small", {}, hint.filter(Boolean).join(lang ? ". " : "。")))
+  }
 
   function draw() {
     shut?.()
@@ -554,9 +561,7 @@
     if (!draft.rows.length) {
       app.replaceChildren(head("sources", adder),
         h("div", { class: "list empty" }, h("h2", {}, t("emptyTitle")), h("p", {}, t("emptyHint")),
-          h("div", { class: "presets" },
-            preset(["deepseek", "you", "tavily"], nameOf("deepseek") + " + " + nameOf("you"), `${t("presetSpare", { name: nameOf("tavily") })}${lang ? ". " : "。"}${t("presetKeyed")}`),
-            preset(["you", "parallel"], nameOf("you") + " + " + nameOf("parallel"), t("presetFree")))),
+          h("div", { class: "presets" }, ...model.MIXES.map(preset))),
         help, parts.bar)
       return bar()
     }

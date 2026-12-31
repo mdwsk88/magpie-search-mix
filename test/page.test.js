@@ -113,6 +113,13 @@ describe("what it reads and writes", () => {
     expect(wrong([row("tavily"), row("tavily", { url: "https://a.example" })]).ok).toBe(true)
   })
 
+  test("each mix it offers can be saved as it is, one of them with no key at all, and none asks You.com, whose free search is often refused", () => {
+    const mixes = model.MIXES.map((ids) => draftOf(ids.map((api) => row(api))))
+    for (const { rows } of mixes) expect([rows.map((r) => r.api), model.check(rows).ok]).toEqual([rows.map((r) => r.api), true])
+    expect(mixes.filter((mix) => !model.lacking(mix).length).length).toBeGreaterThan(0)
+    expect(model.MIXES.flat()).not.toContain("you")
+  })
+
   test("who is asked first and who stands by", () => {
     const rows = ["deepseek", "you", "tavily"].map((api) => row(api))
     const apis = (width, order = "listed") => { const p = model.plan({ rows, width, order }); return [p.first.map((r) => r.api).join(), p.spare.map((r) => r.api).join(), p.random] }

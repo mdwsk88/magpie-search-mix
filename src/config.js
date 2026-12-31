@@ -1,7 +1,7 @@
 // magpie-search-mix's sources are written in its key field in magpie (Settings ›
 // Models › Web search), so their keys stay in magpie's own key store:
 //
-//   deepseek=sk-…+you+tavily=tvly-a|tvly-b+searxng@https://searx.example.com
+//   deepseek=sk-…+parallel+tavily=tvly-a|tvly-b+searxng@https://searx.example.com
 //
 // Sources are joined by "+", in the order they are asked unless the plugin's
 // option {"order": "random"} shuffles them for each search. Each is

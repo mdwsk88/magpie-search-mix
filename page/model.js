@@ -3,6 +3,9 @@
 globalThis.mixModel = ((catalog) => {
   const DEFAULTS = { width: 2, order: "listed", seconds: 10 }
   const MOST_SECONDS = 25 // a whole search's (src/mix.js)
+  // what a page with no sources offers to start from: the first two asked at
+  // once, a third standing by
+  const MIXES = [["deepseek", "parallel", "tavily"], ["keenable", "parallel"]]
 
   // address is a base URL as the plugin takes it (src/config.js), without its
   // closing slash; null for one it refuses. One with a login is refused here:
@@ -70,7 +73,7 @@ globalThis.mixModel = ((catalog) => {
     return { ...rest, ...(sources.length ? { sources } : {}), ...(Object.keys(keys).length ? { keys } : {}), width: draft.width, order: draft.order, perSourceSeconds: draft.seconds }
   }
 
-  // pasted reads a key field written before ("deepseek=…+you+tavily=…@https://…")
+  // pasted reads a key field written before ("deepseek=…+parallel+tavily=…@https://…")
   // put where one key goes: its sources as { api, url, key }, null for a key.
   // It holds the keys of others too, so it must not be taken for one.
   function pasted(text) {
@@ -104,5 +107,5 @@ globalThis.mixModel = ((catalog) => {
     return { random: order === "random" && n < rows.length, first: rows.slice(0, n), spare: rows.slice(n) }
   }
 
-  return { DEFAULTS, MOST_SECONDS, address, idOf, read, blank, keyOf, lacking, write, pasted, check, same, plan }
+  return { DEFAULTS, MOST_SECONDS, MIXES, address, idOf, read, blank, keyOf, lacking, write, pasted, check, same, plan }
 })(globalThis.mixCatalog)
