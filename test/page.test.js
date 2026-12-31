@@ -118,6 +118,47 @@ describe("what it reads and writes", () => {
     for (const { rows } of mixes) expect([rows.map((r) => r.api), model.check(rows).ok]).toEqual([rows.map((r) => r.api), true])
     expect(mixes.filter((mix) => !model.lacking(mix).length).length).toBeGreaterThan(0)
     expect(model.MIXES.flat()).not.toContain("you")
+    // what magpie's editor of the options starts from
+    expect(pkg.magpie.options.sources).toEqual(plain(model.MIXES[0]))
+  })
+
+  test("in each of them a source that needs no key stands by for one out of quota", () => {
+    for (const ids of model.MIXES) {
+      const { spare } = model.plan(draftOf(ids.map((api) => row(api))))
+      expect([ids.join(), spare.length > 0 && spare.every((r) => VENDORS[r.api].keyOptional && !VENDORS[r.api].needsURL)]).toEqual([ids.join(), true])
+    }
+  })
+
+  test("with nobody standing by it offers two that need no key, those not there yet, and asks for them behind the rest", () => {
+    const free = (ids, more) => plain(model.free(draftOf(ids.map((api) => row(api)), more)))
+    expect(free(["deepseek", "tavily"])).toEqual(["keenable", "parallel"])
+    expect(free(["deepseek", "parallel"])).toEqual(["keenable", "tinyfish"])
+    expect(free(["keenable", "parallel", "tinyfish"], { width: 3 })).toEqual(["anysearch"])
+    expect(free(["keenable", "parallel", "tinyfish", "anysearch"], { width: 4 })).toEqual([])
+    // somebody stands by, one source can't be saved yet, and drawn at random nobody is behind another
+    expect([free(["deepseek", "tavily", "exa"]), free(["deepseek"]), free([]), free(["deepseek", "tavily"], { order: "random" })]).toEqual([[], [], [], []])
+    for (const width of [2, 9]) { // as many asked at once as before, whatever width says
+      const draft = draftOf(["deepseek", "tavily"].map((api) => row(api)), { width })
+      const added = model.standBy(draft, model.free(draft))
+      const { first, spare } = model.plan(draft)
+      expect([first.map((r) => r.api).join(), spare.map((r) => r.api).join()]).toEqual(["deepseek,tavily", "keenable,parallel"])
+      expect([plain(added), plain(model.free(draft))]).toEqual([plain(spare), []])
+    }
+    for (const id of model.FREE) expect([id, VENDORS[id].keyOptional, VENDORS[id].needsURL, id === "you"]).toEqual([id, true, undefined, false])
+  })
+
+  test("a source's keys are counted as the plugin splits them, and one with only separators has none", () => {
+    for (const typed of ["k1", "k1|k2", " k1 , k2;k3 |k1| ", "|", " | ", ""]) {
+      const draft = draftOf([row("tavily", { typed })])
+      expect([typed, plain(model.keysOf(draft.rows[0], {}))]).toEqual([typed, savedKeys(plain(model.write(draft, {}))).tavily ?? []])
+    }
+    expect(plain(model.lacking(draftOf([row("tavily", { typed: "|" })]))).length).toBe(1)
+  })
+
+  test("keys pasted one a line are kept apart, and so are lines that name their sources", () => {
+    expect(model.lines("k1\nk2\r\n\n k3 \n")).toBe("k1|k2|k3")
+    expect(model.lines("deepseek=sk-1\ntavily=t-1")).toBe("deepseek=sk-1+tavily=t-1")
+    for (const one of ["k1", "k1\n", "\r\n k1", "k1|k2", ""]) expect(model.lines(one)).toBeNull()
   })
 
   test("who is asked first and who stands by", () => {

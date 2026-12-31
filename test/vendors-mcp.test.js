@@ -437,7 +437,7 @@ describe("what the MCP sources leave out", () => {
 
 describe("the four in the list", () => {
   test("they are registered with the names and the keys the key field reads", () => {
-    expect(Object.keys(VENDORS).length).toBe(31)
+    expect(Object.keys(VENDORS).length).toBe(32)
     expect(VENDORS.parallel.name).toBe("Parallel")
     expect(VENDORS.tinyfish.name).toBe("TinyFish")
     expect(VENDORS["zai-coding"].name).toBe("Z.ai Coding Plan")

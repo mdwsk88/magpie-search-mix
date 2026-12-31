@@ -8,6 +8,7 @@ globalThis.mixCatalog = {
   "deepseek": {"name":"DeepSeek","base":"https://api.deepseek.com"},
   "volcengine": {"name":"Doubao Search (Volcengine)","zh":"豆包搜索","base":"https://open.feedcoopapi.com"},
   "wsa": {"name":"Yuanbao Search (Tencent Cloud)","zh":"元宝搜索","base":"https://api.wsa.cloud.tencent.com"},
+  "qianfan": {"name":"Baidu Qianfan","zh":"百度千帆","base":"https://qianfan.baidubce.com"},
   "searxng": {"name":"SearXNG","keyOptional":true,"needsURL":true},
   "anysearch": {"name":"AnySearch","keyOptional":true,"base":"https://api.anysearch.com"},
   "bocha": {"name":"Bocha","zh":"博查","base":"https://api.bochaai.com"},

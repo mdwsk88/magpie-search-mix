@@ -4,11 +4,12 @@
 
 A web search API for [magpie](https://github.com/yetone/magpie) that asks two or more search APIs at once and gives the agent their pages together: taken in turn from each, a page they both found kept once.
 
-Pick the sources, their order and their keys on a page in magpie's sidebar. There is nothing to write by hand.
+- **More accurate searches.** Two mixed are often more accurate than one alone. In [a small test](#how-many-pages), Keenable and Parallel in turn scored 117 of 120, higher than either alone.
+- **Works without a key, and moves on when a quota runs out.** Five of the search APIs answer without a key. When one has used up its free searches, the next takes its place, and it has its place back once it works again. There is no limit to set and nothing to watch. See [When a quota runs out](#when-a-quota-runs-out).
+- **Several keys take turns.** Type as many keys as you have for one API. They are used in turn, and one that is used up is passed over.
+- **Nothing to write by hand.** Pick the sources, their order and their keys on a page in magpie's sidebar.
 
 ![The Search Mix page](https://raw.githubusercontent.com/mdwsk88/magpie-search-mix/main/docs/page.png)
-
-Two mixed are often more accurate than one alone: DeepSeek, for example, may do better on Chinese pages, and Tavily on the rest. In [a small test](#how-many-pages), Keenable and Parallel in turn scored higher than either alone, and neither needs a key.
 
 An unofficial community plugin by mdwsk88. It is not part of magpie.
 
@@ -19,10 +20,37 @@ magpie v0.1.3199 and later can also mix search APIs by itself. See [magpie's own
 When an agent searches through magpie (Claude Code's WebSearch, Codex's web_search, or magpie's web-search MCP server) and magpie-search-mix is first in magpie's Web search list:
 
 1. It asks the first two of its sources at once.
-2. A source that fails, finds nothing, takes longer than 10 seconds, or has every key resting after a refusal gives its place to the next source that hasn't been asked yet.
+2. A source that is out of quota, fails, finds nothing, or takes longer than 10 seconds gives its place to the next source that hasn't been asked yet.
 3. It takes the pages in turn: each source's first, then each one's second, and so on. A page two sources found is kept once (by its address, tracking parts such as `utm_*`, `gclid` and `fbclid` aside), up to the number of pages the search asked for.
 
 If every source finds nothing, it returns no pages. If every source fails, it fails. Either way magpie goes on to the next search API in its list, so keep your usual APIs below it as a fallback.
+
+## When a quota runs out
+
+The plugin goes by what each source answers, so there is no limit or reset time to set:
+
+| What happens | What the plugin does |
+|---|---|
+| A source says its quota is used up, it is asked too often, or its key is no good | This search asks the next one at once. Later searches pass the source over and try it again after a while, then after longer, an hour at most |
+| A source fails or times out twice in a row | Later searches pass it over too, ten minutes at most at a time, so they don't all wait for it |
+| It answers again | It has its place back |
+| A source has several keys | They take turns, and one that is used up is passed over. The next source is asked only when all of them are |
+
+This needs a source on standby. The common mixes on the page come with free ones. When a list of your own has none, a button under it adds them.
+
+Five search APIs answer without a key:
+
+| Source | Without a key |
+|---|---|
+| Keenable | about 1000 searches an hour for each address (measured in December 2026; it says this may change). It logs and keeps the queries |
+| Parallel | rate limited; how much isn't said |
+| TinyFish | not said; refused after about 50 searches when measured in December 2026 |
+| AnySearch | 20 a day for each address |
+| You.com | 100 a day for each address, and often rate limited |
+
+A stand-in does nearly as well. On the same 30 questions (60 points in all), Keenable and Parallel scored 59; with TinyFish in Parallel's place 58, and in Keenable's place 55.
+
+**A key with pay-as-you-go turned on isn't refused: it goes on, and is billed.** The plugin can't tell that its free part is used up. To use the free quota alone, leave pay-as-you-go off in the provider's console.
 
 ## Search APIs it can mix
 
@@ -34,10 +62,11 @@ Each one is asked, and its reply read, the way magpie asks the same API in its o
 | `brave` | Brave Search | needed |
 | `exa` | Exa | needed |
 | `firecrawl` | Firecrawl | needed |
-| `you` | You.com | optional: without one, its free search (100 a day for each address, and often rate limited) |
+| `you` | You.com | optional: without one, its free search |
 | `deepseek` | DeepSeek search | needed |
 | `volcengine` | Doubao Search (Volcengine) | needed |
 | `wsa` | Yuanbao Search (Tencent Cloud) | needed |
+| `qianfan` | Baidu Qianfan (Baidu Search) | needed: an API key of the Qianfan platform |
 | `searxng` | SearXNG | optional; needs its address |
 | `anysearch` | AnySearch | optional: without one, its public search |
 | `bocha` | Bocha | needed |
@@ -74,13 +103,13 @@ magpie plugin add github:mdwsk88/magpie-search-mix
 
 Once installed, magpie's sidebar has **Search Mix** under **Plugin pages** (with the navigation at the top, it is next to **Plugins**).
 
-Start from a common mix, or pick your own with **Add a source**: two at least. Drag the handle at the left of a row to move it, or focus the handle and press the up and down arrows. The sources above **Standby** are asked in every search. Those below take the place of one that fails or finds nothing.
+Start from a common mix, or pick your own with **Add a source**: two at least. Drag the handle at the left of a row to move it, or focus the handle and press the up and down arrows. The sources above **Standby** are asked in every search. Those below take the place of one that is out of quota, fails or finds nothing.
 
 ### 2. Type the keys
 
 A source marked **Add its key** needs one. Press that, paste the key, and press **Save** at the end. A source without its key is passed by.
 
-- Several keys for one source are split by `|`. They are used in turn, and one that is refused rests.
+- Several keys for one source are split by `|`, or pasted one a line. They are used in turn, and one that is out of quota is passed over.
 - A source such as Keenable or Parallel works without a key. Given one, it uses yours.
 - The settings at the right of a row take an address of your own, such as a relay or gateway. A key goes with its address: at another one it has to be typed again, and the one saved isn't sent there.
 - A key saved is not shown again. Type another to replace it.
@@ -188,13 +217,13 @@ magpie plugin options magpie-search-mix '{"width": 3, "order": "random"}'
 | `width` | `2` | how many sources are asked at once |
 | `order` | `"listed"` | the order the sources are asked in: `"listed"`, as they are listed; `"random"`, shuffled anew for each search. `{"width": 1, "order": "random"}` asks one source at random each time, the next taking its place if it fails |
 | `perSourceSeconds` | `10` | how long a source is waited for before the next one takes its place; a whole search takes 25 seconds at most |
-| `logDir` | none | a folder to log each search to (`search-mix.jsonl`): each source's time, pages or error. Never the query or a key |
+| `logDir` | none | a folder to log each search to (`search-mix.jsonl`): each source's time, pages or error, and those it passed over. Never the query or a key |
 
-**A search takes 25 seconds at most.** All the sources, stand-ins and further keys share that time. When it is up, no other source is asked and the pages found so far are returned; only a search with none fails. magpie waits 30 seconds for an attempt, which leaves a few to merge and return. A timeout alone doesn't rest a key.
+**A search takes 25 seconds at most.** All the sources, stand-ins and further keys share that time. When it is up, no other source is asked and the pages found so far are returned; only a search with none fails. magpie waits 30 seconds for an attempt, which leaves a few to merge and return.
 
 Each JSON reply can be up to 10 MiB. For MCP event streams the same limit applies to the bytes read through the matching event. If a successful HTTP reply exceeds the limit, the plugin tries the next source. An HTTP refusal still rests the key even if its body is too large to read.
 
-A query longer than an API takes is cut to its limit: DeepSeek 128 characters, Doubao 100, Zhipu 70, You.com's free search and Brave 50 words and 400 characters.
+A query longer than an API takes is cut to its limit: DeepSeek 128 characters, Doubao 100, Zhipu 70, You.com's free search and Brave 50 words and 400 characters. Baidu Qianfan reads only the first 72 characters, a Chinese one counted as two.
 
 Diagnostics use local explanations and recognized error codes. They omit the upstream error message and raw response body.
 
@@ -231,7 +260,7 @@ It asks all the APIs it mixes at once and gives the agent up to twice the search
 
 - It asks `width` sources at once, 2 by default; the others only stand in for one that fails. So when you mix three or more APIs, a search asks fewer of them than magpie's mode, which asks every mixed API each time.
 - Its pages stay within the search's number.
-- A source that fails, or takes over 10 seconds, gives its place to the next. magpie's mode asks no other in its place: once one has found pages, it waits 10 seconds more for the rest (since v0.1.8089; before, until every API had answered or timed out).
+- A source that is out of quota, fails, or takes over 10 seconds gives its place to the next, and later searches pass it over. magpie's mode asks no other in its place: once one has found pages, it waits 10 seconds more for the rest (since v0.1.8089; before, until every API had answered or timed out).
 
 If your magpie has its own mix mode and you don't need these, try that first.
 
@@ -239,7 +268,7 @@ With **All at once** on, the plugin counts as one more API in the list, so keep 
 
 ## Costs
 
-Each search costs one search on every source asked: two by default, more when one gives its place to the next. **Test** searches every source once. Check each API's own pricing and free allowance.
+Each search costs one search on every source asked: two by default, more when one gives its place to the next. **Test** searches every source once. Check each API's own pricing and free allowance. To use only what is free, see [When a quota runs out](#when-a-quota-runs-out).
 
 ## Development
 

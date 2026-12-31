@@ -226,6 +226,77 @@ describe("Yuanbao Search, Tencent Cloud (magpie's TestWSASearchAPI)", () => {
   })
 })
 
+describe("Baidu Search, Qianfan (its API page, cloud.baidu.com/doc/qianfan-api/s/Jmwbl4qxs)", () => {
+  const key = "bce-v3/ALTAK-0123456789abcdef/0123456789"
+  const hit = { id: 1, icon: null, image: null, video: null, type: "web" }
+
+  test("asked as its docs say, only for web pages, and its references read", async () => {
+    const f = fake(() => ({
+      request_id: "r-1",
+      references: [
+        { ...hit, title: "【保定天气】7天预报", url: "https://weather.example/101090201.shtml", content: "保定天气预报,查询保定今日天气\u0004,还\u0005提供生活指数", date: "2026-05-20 11:58:00", web_anchor: "保定天气" },
+        { ...hit, id: 2, title: "只有摘要的页面", url: "http://news.example/2", content: "", snippet: "多云转晴" },
+        { ...hit, id: 3, title: "打不开的", url: "" },
+      ],
+    }))
+    const pages = await askSource(src("qianfan", key), "保定今天天气怎么样", 6, undefined, f)
+    expect(pages).toEqual([
+      { title: "【保定天气】7天预报", url: "https://weather.example/101090201.shtml", text: "保定天气预报,查询保定今日天气,还提供生活指数", age: "2026-05-20 11:58:00" },
+      { title: "只有摘要的页面", url: "http://news.example/2", text: "多云转晴", age: "" },
+    ])
+    const [r] = f.asked
+    expect([r.method, r.path, r.headers["Content-Type"], r.headers.Authorization]).toEqual(["POST", "/qianfan/v2/ai_search/web_search", "application/json", `Bearer ${key}`])
+    expect(r.body).toEqual({
+      messages: [{ role: "user", content: "保定今天天气怎么样" }],
+      search_source: "baidu_search_v2",
+      resource_type_filter: [{ type: "web", top_k: 6 }],
+    })
+  })
+
+  test("its own address, unless one is given, with the path or without", () => {
+    for (const [url, base] of [["", "https://qianfan.baidubce.com"], ["https://relay.example/bd/v2/ai_search/web_search", "https://relay.example/bd"]]) expect(baseOf(src("qianfan", key, url))).toBe(base)
+  })
+
+  test("nothing found is no pages, and a reply it can't read is an error", async () => {
+    for (const reply of [{ request_id: "r-2" }, { request_id: "r-2", references: null }, { request_id: "r-2", references: [] }]) {
+      expect(await askSource(src("qianfan", key), "q", 6, undefined, fake(() => reply))).toEqual([])
+    }
+    await expect(askSource(src("qianfan", key), "q", 6, undefined, fake(() => ({ references: "none" })))).rejects.toThrow("no references in it")
+  })
+
+  // 216003 with a 401 is what the real API answers a key it doesn't know
+  for (const [http, code, want, why] of [
+    [401, 216003, 401, "turned away"], [403, 276002, 403, "turned away"], [200, 276003, 403, "turned away"], [200, 276004, 403, "turned away"],
+    [429, "QUOTA_USER_DAILY_FREE", 402, "out of credit"], [429, "BILLING_INSUFFICIENT_BALANCE", 402, "out of credit"],
+    [429, "RATE_LIMIT_SEARCH_QPS", 429, "rate limited"], [429, 276001, 429, "rate limited"],
+    [200, "InternalError", 0, ""], [200, "InvalidArgument", 0, ""],
+  ]) {
+    test(`its error ${code} with ${http}`, async () => {
+      const f = fake(() => new Response(JSON.stringify({ requestId: "r-3", code, message: `[Code: x; Message: ${key}]` }), { status: http, headers: { "content-type": "text/plain" } }))
+      const err = await askSource(src("qianfan", key), "q", 6, undefined, f).catch((e) => e)
+      expect(err.message).toBe(want ? `${want}: ${code} (${why})` : `${code} (502: server error)`)
+      expect(err instanceof Refused).toBe(want !== 0)
+      if (want) expect(restFor("qianfan", err.status, "").why).toBe(why)
+    })
+  }
+
+  test("a code its docs don't name is an error, its words never said", async () => {
+    for (const [http, want] of [[200, "502: server error"], [500, "500: server error"], [429, "429 (rate limited)"]]) {
+      resetState()
+      const err = await askSource(src("qianfan", key), "q", 6, undefined, fake(() => new Response(`{"code":"PRIVATE-9Z","message":"PRIVATE-9Z ${key}"}`, { status: http }))).catch((e) => e)
+      expect(err.message).toBe(want)
+    }
+  })
+
+  test("the day's free searches used up, the next key is asked", async () => {
+    let n = 0
+    const f = fake(() => (++n === 1 ? new Response('{"code":"QUOTA_USER_DAILY_FREE"}', { status: 429 }) : { references: [{ ...hit, title: "t", url: "https://a.example/" }] }))
+    const pages = await askSource({ ...src("qianfan"), keys: ["bce-one", "bce-two"] }, "q", 6, undefined, f)
+    expect(pages.length).toBe(1)
+    expect(f.asked.map((r) => r.headers.Authorization)).toEqual(["Bearer bce-one", "Bearer bce-two"])
+  })
+})
+
 describe("addresses and text", () => {
   test("a base URL given with the API's path is that base", () => {
     expect(baseOf(src("tavily", "k", "https://relay.example/tavily/search/"))).toBe("https://relay.example/tavily")
@@ -240,6 +311,7 @@ describe("addresses and text", () => {
 
   test("plain drops tags, decodes entities and folds white space", () => {
     expect(plain("  <b>A</b> &amp;\n B &#x4e2d;&#25991; &bogus; ")).toBe("A & B 中文 &bogus;")
+    expect(plain("\u0004天气\u0005 预报&#1;\t今天\u007f")).toBe("天气 预报 今天")
   })
 
   test("every vendor has a name, a base or needs an address, and how to ask and read it", () => {

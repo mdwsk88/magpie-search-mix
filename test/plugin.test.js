@@ -182,6 +182,17 @@ test("every example is one it takes, the same in both READMEs, and none leans on
   for (const vendors of [chosen(pkg.magpie.options.sources), ...en]) expect(vendors).not.toContain("you")
 })
 
+test("both READMEs say what each search API gives without a key, and send whoever wants only that to it", () => {
+  const keyless = Object.values(VENDORS).filter((v) => v.keyOptional && !v.needsURL).map((v) => v.name).sort()
+  for (const [readme, heading, anchor] of [["README.md", "When a quota runs out", "#when-a-quota-runs-out"], ["README.zh-CN.md", "额度用完自动换", "#额度用完自动换"]]) {
+    const text = readFileSync(join(root, readme), "utf8")
+    const section = text.split(/^## /m).find((s) => s.startsWith(heading + "\n"))
+    const told = [...section.matchAll(/^\| ([A-Z][\w.]+) \|/gm)].map((m) => m[1]).filter((name) => Object.values(VENDORS).some((v) => v.name === name))
+    expect([readme, told.sort()]).toEqual([readme, keyless])
+    expect(text.split(`](${anchor})`).length - 1).toBe(2)
+  }
+})
+
 test("its summary fits the two lines of its card in magpie, in each language, and so does its description", () => {
   const texts = { ...pkg.magpie.summary, description: pkg.description }
   // two lines of 25, less 5 for a word that wraps to the second line early
@@ -211,6 +222,7 @@ const SOURCE_IDS = [
   "ollama",
   "parallel",
   "perplexity",
+  "qianfan",
   "querit",
   "search1api",
   "searxng",
@@ -233,7 +245,7 @@ const sourcesListed = (readme, heading) => {
   return [...section.matchAll(/^\| `([a-z0-9-]+)` \|/gm)].map((m) => m[1])
 }
 
-test("it mixes 31 search APIs, and both READMEs list every one under its exact id", () => {
+test("it mixes 32 search APIs, and both READMEs list every one under its exact id", () => {
   expect(Object.keys(VENDORS).sort()).toEqual([...SOURCE_IDS].sort())
   for (const [readme, heading] of [["README.md", "Search APIs it can mix"], ["README.zh-CN.md", "能混合的搜索 API"]]) {
     const listed = sourcesListed(readme, heading)

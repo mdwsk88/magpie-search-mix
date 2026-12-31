@@ -3,7 +3,7 @@
 // by the test: no network, no real key.
 
 import { beforeEach, describe, expect, test } from "bun:test"
-import { Refused, askSource, resetState, restFor } from "../src/mix.js"
+import { Refused, askSource, keysInTurn, resetState, restFor } from "../src/mix.js"
 import { REST } from "../src/vendors-rest.js"
 import { USER_AGENT, VENDORS, baseOf, statusReason } from "../src/vendors.js"
 
@@ -278,6 +278,26 @@ describe("each API asked and read its own way", () => {
     expect(err.status).toBeUndefined()
     expect(err.message).toContain("serper")
     expect(err.message).not.toContain("Unauthorized")
+  })
+
+  test("serper: a 400 for a key out of credits rests it and asks the next, and its words are never said", async () => {
+    let n = 0
+    const f = fake(() => (++n === 1 ? new Response('{"message":"Not enough credits","statusCode":400}', { status: 400 }) : { organic: [{ title: "Se", link: "https://se.example/1" }] }))
+    const two = { ...src("serper"), keys: ["se-one-1111", "se-two-2222"] }
+    expect((await askSource(two, "q", 6, undefined, f)).length).toBe(1)
+    expect(f.asked.map((r) => r.headers["X-API-KEY"])).toEqual(two.keys)
+    expect(keysInTurn(two, Date.now() + 59 * 60_000)).toEqual([two.keys[1]]) // an hour, as for a 402
+    resetState()
+    const err = await fail("serper", "se-one-1111", () => new Response('{"message":"Not enough credits for se-one-1111","statusCode":400}', { status: 400 }))
+    expect([err.status, err.message]).toEqual([402, "400: its credits are used up (out of credit)"])
+  })
+
+  test("serper: any other 400 is the search's, not its key's", async () => {
+    for (const body of ['{"message":"Missing query parameter","statusCode":400}', "", new ReadableStream({ start(c) { c.error(new Error("PRIVATE")) } })]) {
+      const f = fake(() => new Response(body, { status: 400 }))
+      const err = await askSource({ ...src("serper"), keys: ["se-one-1111", "se-two-2222"] }, "q", 6, undefined, f).catch((e) => e)
+      expect([err instanceof Refused, err.message, f.asked.length]).toEqual([false, "400: HTTP error", 1])
+    }
   })
 
   test("stepfun: its search, a snippet else its content", async () => {

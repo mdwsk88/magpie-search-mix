@@ -1,7 +1,7 @@
 {
   "name": "magpie-search-mix",
-  "version": "0.8.1",
-  "description": "Asks two search APIs at once and merges the results. Pick them on its page.",
+  "version": "0.9.0",
+  "description": "Asks two search APIs at once and merges them. No key needed; one out of quota is replaced.",
   "type": "module",
   "main": "index.js",
   "files": [
@@ -23,6 +23,7 @@
     "exa",
     "searxng",
     "deepseek",
+    "baidu",
     "serper",
     "search1api",
     "mcp"
@@ -41,8 +42,8 @@
     "name": "magpie-search-mix",
     "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyMCAyMCI+PHJlY3Qgd2lkdGg9IjIwIiBoZWlnaHQ9IjIwIiByeD0iNC42IiBmaWxsPSIjNGY0NmU1Ii8+PGcgdHJhbnNmb3JtPSJ0cmFuc2xhdGUoMTAgMTApIHNjYWxlKC44MikgdHJhbnNsYXRlKC0xMC4yIC05LjYpIiBmaWxsPSJub25lIiBzdHJva2U9IiNmZmYiIHN0cm9rZS13aWR0aD0iMS43IiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiPjxjaXJjbGUgY3g9IjcuNCIgY3k9IjkiIHI9IjQuNCIvPjxjaXJjbGUgY3g9IjExLjYiIGN5PSI5IiByPSI0LjQiLz48cGF0aCBkPSJtMTQuOCAxMi4yIDIuNyAyLjciLz48L2c+PC9zdmc+",
     "summary": {
-      "en": "Asks two search APIs at once and merges the results. Pick them on its page.",
-      "zh": "混合搜索：同时问两家搜索 API，合并结果。在侧栏页面里选来源，不用手写配置。"
+      "en": "Asks two search APIs at once and merges them. No key needed; one out of quota is replaced.",
+      "zh": "混合搜索：同时问两家搜索 API，合并结果。不用密钥就能用，额度用完自动换下一家。"
     },
     "page": {
       "title": "Search Mix",
@@ -56,7 +57,7 @@
       "sources": [
         "deepseek",
         "parallel",
-        "tavily"
+        "keenable"
       ],
       "keys": {},
       "width": 2,
