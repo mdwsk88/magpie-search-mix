@@ -48,6 +48,10 @@ globalThis.mixModel = ((catalog) => {
     }
   }
 
+  // blank is the draft of a page never set up. Saved over one that was, it
+  // leaves no source and no key in the options.
+  const blank = () => read({})
+
   // keyOf is a row's key: what was typed since the last save ("" when it was
   // cleared), else the one saved for this API at this address. An address
   // changed has none, so a key never goes where it wasn't typed for.
@@ -100,5 +104,5 @@ globalThis.mixModel = ((catalog) => {
     return { random: order === "random" && n < rows.length, first: rows.slice(0, n), spare: rows.slice(n) }
   }
 
-  return { DEFAULTS, MOST_SECONDS, address, idOf, read, keyOf, lacking, write, pasted, check, same, plan }
+  return { DEFAULTS, MOST_SECONDS, address, idOf, read, blank, keyOf, lacking, write, pasted, check, same, plan }
 })(globalThis.mixCatalog)

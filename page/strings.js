@@ -2,6 +2,8 @@
 globalThis.mixStrings = {
   sources: ["搜索源", "Sources"],
   add: ["添加来源", "Add a source"],
+  clear: ["清空", "Clear"],
+  cleared: ["已清空，保存后生效", "Cleared. It takes effect when you save"],
   standby: ["候补", "Standby"],
   keyMissing: ["填密钥", "Add its key"],
   keySet: ["已填密钥", "Key set"],
@@ -19,6 +21,7 @@ globalThis.mixStrings = {
   key: ["密钥", "Key"],
   keyMay: ["密钥（可选）", "Key (optional)"],
   keyKept: ["已保存，输入新的会替换", "Saved. Type another to replace it"],
+  keyElsewhere: ["「联网搜索」里填过的密钥不会带过来，要从那边复制，再粘贴到这里", "A key typed in Web search isn't brought over: copy it there and paste it here"],
   keyHint: ["只发给 {to}，存在这台电脑的 Magpie 插件设置里。多把密钥用 | 分开", "Sent to {to} only, and kept in magpie's plugin settings on this computer. Several are split by |"],
   clearKey: ["清除", "Clear"],
   spread: ["已填好 {n} 个来源", "{n} sources filled in"],
@@ -38,11 +41,13 @@ globalThis.mixStrings = {
 
   turnOn: ["启用", "Turn it on"],
   addOnce: ["在「设置 › 模型 › 联网搜索」里添加一次", "Add it once in Settings › Models › Web search"],
-  addOnceHint: ["选 magpie-search-mix，密钥和地址都空着，点「添加」。以后换来源、换密钥，只在这一页改", "Pick magpie-search-mix, leave its key and address empty, and press Add. From then on, sources and keys are changed on this page only"],
+  addOnceHint: ["选 magpie-search-mix，直接点「添加」，不用填密钥。以后换来源、换密钥，只在这一页改", "Pick magpie-search-mix and press Add: it needs no key there. From then on, sources and keys are changed on this page only"],
   others: ["那里已经有别的来源？", "Other search APIs there already?"],
   othersHint: ["新加的排在最后，前面的都失败才会用到它，所以还要选一种：", "What is added goes last and is asked only when the others fail, so do one of these:"],
   asFirst: ["先用这里的：把它拖到第一位，原来的留作后备", "Ask this one first: drag it to the top. The others stay as a fallback"],
-  asTogether: ["一起搜：把「高级」里的「搜索 API 的调用方式」改成「同时调用」。那边已有的来源，这里就不要再选，否则会被问两次", "Ask them together: under Advanced, set Ask the search APIs to All at once. A source that is there already shouldn't be picked here too, or it is asked twice"],
+  asTogether: ["一起搜：把「高级」里的「搜索 API 的调用方式」改成「同时调用」", "Ask them together: under Advanced, set Ask the search APIs to All at once"],
+  twoSides: ["两边都有同一家？", "The same one in both places?"],
+  twoSidesHint: ["留一边就好。密钥各存各的，改一边不影响另一边；「同时调用」时它会被问两次，结果却不会更多", "One is enough. Each place keeps its own key, and changing one leaves the other as it is. With All at once it is asked twice, for no more results"],
 
   how: ["搜索方式", "How it searches"],
   width: ["每次同时问几家", "Asked at once"],
@@ -62,6 +67,9 @@ globalThis.mixStrings = {
   help3: ["Claude、GPT 这类自带搜索的模型，默认用自己的搜索。想让它们也用这里，把「自带联网搜索的模型」改成「magpie 代搜」。", "Models that search by themselves, such as Claude and GPT, use their own search. To have them use this one, set Models that search by themselves to magpie's."],
   help4: ["它那一行的「测试」只检查每一家能不能用，有问题会写明原因。测试正常，不代表搜索会用到它。", "Test on its row checks whether each source works, and says why one doesn't. That it passes doesn't mean searches use it."],
 
+  removing: ["要删除这个插件？", "Removing this plugin?"],
+  removingHint: ["删除插件时，Magpie 会把这里的来源和密钥留在这台电脑上，重新安装就自动恢复。不想留：先点上面的「清空」并保存，再去删除。", "When the plugin is removed, magpie keeps these sources and keys on this computer and puts them back when it is installed again. To leave nothing behind, press Clear above and save, then remove it."],
+
   emptyTitle: ["选两家以上，一次问多家", "Pick two or more to ask at once"],
   emptyHint: ["从常用组合开始，或者自己挑", "Start from a common mix, or pick your own"],
   presetKeyed: ["DeepSeek 和 Tavily 要密钥", "DeepSeek and Tavily need keys"],
@@ -77,7 +85,7 @@ globalThis.mixStrings = {
   dirty: ["有未保存的改动", "Unsaved changes"],
   few: ["至少选两家", "Pick at least two"],
   fix: ["先改好标红的来源", "Fix the source marked in red"],
-  clearing: ["保存后会清空来源", "Saving removes every source"],
+  clearing: ["保存后会清空来源和密钥", "Saving removes every source and key"],
   unknown: ["有 {n} 个来源这个版本不认识，保存后会去掉", "{n} sources aren't known to this version and go when you save"],
   undo: ["撤销", "Undo"],
   save: ["保存", "Save"],

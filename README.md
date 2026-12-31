@@ -72,7 +72,7 @@ magpie plugin add github:mdwsk88/magpie-search-mix
 
 ### 1. Pick the sources
 
-Once installed, magpie's sidebar has **Search Mix** under **Plugins** (with the navigation at the top, it is next to **Plugins**).
+Once installed, magpie's sidebar has **Search Mix** under **Plugin pages** (with the navigation at the top, it is next to **Plugins**).
 
 Start from a common mix, or pick your own with **Add a source**: two at least. Drag the handle at the left of a row to move it, or focus the handle and press the up and down arrows. The sources above **Standby** are asked in every search. Those below take the place of one that fails or finds nothing.
 
@@ -84,19 +84,32 @@ A source marked **Add its key** needs one. Press that, paste the key, and press 
 - A source such as You.com or Parallel works without a key. Given one, it uses yours.
 - The settings at the right of a row take an address of your own, such as a relay or gateway. A key goes with its address: at another one it has to be typed again, and the one saved isn't sent there.
 - A key saved is not shown again. Type another to replace it.
+- A key typed in magpie's **Web search** isn't brought over: press the copy button beside it there, and paste it here.
 
 ### 3. Turn it on
 
-In **Settings › Models › Web search**, pick **magpie-search-mix** under **Search APIs**, leave its key and address empty, and press **Add**. This is done once: later changes to the sources and their keys are made on the plugin's page only. magpie shows a key box for every search API. The plugin doesn't need it, nor **Add a key** under its row.
+In **Settings › Models › Web search**, pick **magpie-search-mix** under **Search APIs** and press **Add**. It needs no key there. This is done once: later changes to the sources and their keys are made on the plugin's page only. A magpie before v0.1.8089 shows a key box and an address box. Leave them empty, and never mind **Add a key** under its row.
 
 magpie puts what is added last in its list, and stops at the first search API that finds something. So when the list has others already, do one of these:
 
 - **Ask the plugin first:** drag it to the top. The others stay below it as a fallback.
-- **Ask them all together:** in **Settings › Models › Advanced**, set **Ask the search APIs** to **All at once**. A source that is in magpie's list already shouldn't be picked in the plugin too, or it is asked twice.
+- **Ask them all together:** in **Settings › Models › Advanced**, set **Ask the search APIs** to **All at once**. That takes in what is in the list at the time: press it again after adding another.
 
 To have only the search APIs already in the list asked together, you don't need the plugin: see [magpie's own mix mode](#magpies-own-mix-mode).
 
 Press **Test** on the plugin's row and every source is searched once. When all answer, it shows the time they took. When one doesn't, it says which and why: `✗ You.com: 429 (rate limited) · ✓ DeepSeek · ✓ Tavily`.
+
+### When the list has the same search APIs
+
+The plugin's sources and the search APIs in magpie's list are kept apart. Each has its own key, neither is given the other's, and changing or removing one leaves the other as it is. So keep each API in one place. Simplest is to have them all in the plugin, with magpie-search-mix alone in the list.
+
+With the same one in both, say Tavily:
+
+| How the list is asked | What happens |
+|---|---|
+| In order, the plugin first | The plugin's Tavily is asked. The list's is asked only when none of the plugin's sources gives a page |
+| In order, the plugin last | The list's is asked. The plugin is asked only when none of the others gives a page |
+| All at once | Tavily is asked twice, with each one's key, and costs two searches. A page is still kept once, so there are no more of them |
 
 ### Added, but not used?
 
@@ -113,22 +126,30 @@ The plugin sends each key only to its own API, or to the address you set for tha
 - Keys typed on the page are kept in the plugin's options, in magpie's `plugins.json`. Like magpie's own `providers.json`, it is a plain-text file that only your system account can read.
 - magpie's editor of a plugin's options and `magpie plugin options magpie-search-mix` show these keys as they are. Mind that before you share a screen or a log. magpie leaves them out of a backup without keys.
 - The page has no network, and doesn't show a key once it is saved.
+- Each time magpie changes `plugins.json`, it keeps the version before as `plugins.json.bak`. A key just cleared is gone from the disk once that file changes again, as it does when the plugin is removed.
 - Keys written in the key field instead ([without the page](#without-the-page)) are kept by magpie, as any search API's are.
+
+### Turning it off, and removing it
+
+With the plugin off or removed, its row in **Web search** says it isn't available. Searches pass it by, and the other search APIs go on as before. Turned on or installed again, it is back as it was. To be rid of the row, press **Remove** there.
+
+When the plugin is removed, magpie keeps its settings in `plugins.json`, **the sources and keys typed on the page included**, and puts them back when it is installed again, in case it was removed by mistake. To leave nothing behind:
+
+1. Press **Clear** at the top right of the page, then **Save**.
+2. Remove the plugin in **Plugins › Installed**.
+
+If it is removed already, install it once more and do the same.
 
 ### Without the page
 
-The sources and their keys can also be written in magpie-search-mix's key field in **Web search**, joined by `+`:
-
-```text
-deepseek=sk-…+you+tavily=tvly-…
-```
-
-From a terminal:
+The sources and their keys can also be written in magpie-search-mix's key field from a terminal, joined by `+`:
 
 ```sh
 magpie search add magpie-search-mix:mix 'deepseek=sk-…+you+tavily=tvly-…'
 magpie search move magpie-search-mix:mix 1
 ```
+
+In a magpie before v0.1.8089, the same text can be typed in the key box in **Web search**. One written before goes on working.
 
 Once sources are saved on the page, they and their order are the page's. A key that isn't typed there is taken from the key field, for the same API at the same address, so whoever wrote a key field before has nothing to type again. The page can't see the key field, and says such a source has no key yet. To go back to the key field altogether, remove every source on the page and save.
 
@@ -206,11 +227,11 @@ It asks all the APIs it mixes at once and gives the agent up to twice the search
 
 - It asks `width` sources at once, 2 by default; the others only stand in for one that fails. So when you mix three or more APIs, a search asks fewer of them than magpie's mode, which asks every mixed API each time.
 - Its pages stay within the search's number.
-- A source that takes over 10 seconds gives its place to the next. magpie's mode waits until every API it asked has answered or timed out.
+- A source that fails, or takes over 10 seconds, gives its place to the next. magpie's mode asks no other in its place: once one has found pages, it waits 10 seconds more for the rest (since v0.1.8089; before, until every API had answered or timed out).
 
 If your magpie has its own mix mode and you don't need these, try that first.
 
-With **All at once** on, the plugin counts as one more API in the list. An API that is in the list and also one of the plugin's sources is then asked twice, so keep each in one place.
+With **All at once** on, the plugin counts as one more API in the list, so keep each API in one place: see [When the list has the same search APIs](#when-the-list-has-the-same-search-apis).
 
 ## Costs
 

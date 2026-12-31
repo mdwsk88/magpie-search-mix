@@ -50,6 +50,15 @@ describe("what it reads and writes", () => {
     expect(chosenSources(options)).toBeUndefined()
   })
 
+  test("Clear and Save leave no source and no key, only the options the page doesn't show", () => {
+    const had = { sources: ["deepseek", { api: "you", url: "https://a.example" }], keys: { deepseek: "sk-1", "you@https://a.example": "y-1", tavily: "left over" }, width: 3, order: "random", perSourceSeconds: 20, logDir: "/logs" }
+    const blank = model.blank()
+    expect(plain(blank)).toEqual({ ...draftOf([]), unknown: 0 })
+    expect(plain(model.write(blank, had))).toEqual({ logDir: "/logs", width: 2, order: "listed", perSourceSeconds: 10 })
+    expect(model.same(model.read(had), blank)).toBe(false)
+    expect(plain(model.check(blank.rows)).ok).toBe(true)
+  })
+
   test("a key saved stays until another is typed or it is cleared, and goes with its source", () => {
     const keys = { deepseek: "sk-1", tavily: "t-1", exa: "e-1" }
     const kept = (rows) => plain(model.write(draftOf(rows, { keys }), {})).keys
@@ -137,9 +146,19 @@ describe("its words", () => {
   })
 
   test("how to turn it on is said in the open, not folded away, by the name magpie lists the search API under", () => {
-    const folded = app.match(/h\("details".*/)[0]
-    for (const part of ['told("addOnce")', 'told("others", "asFirst", "asTogether")']) expect([part, app.includes(part), folded.includes(part)]).toEqual([part, true, false])
+    const folded = app.match(/\bfold\("\w+".*/g).join("\n")
+    expect(folded).toContain('"help"')
+    for (const part of ['told("addOnce")', 'told("others", "asFirst", "asTogether")', 'told("twoSides")']) expect([part, app.includes(part), folded.includes(part)]).toEqual([part, true, false])
     for (const w of words.addOnceHint) expect(w).toContain(pkg.magpie.name)
+  })
+
+  test("what removing the plugin leaves is said, with the button that clears it by its own name", () => {
+    expect(app).toContain('button("text quiet", clear, t("clear"))')
+    expect(app).toContain('fold("removing", h("p", {}, t("removingHint")))')
+    const [zh, en] = words.clear
+    expect(words.removingHint[0]).toContain(`「${zh}」`)
+    expect(words.removingHint[1]).toContain(`press ${en} `)
+    for (const w of words.clearing) expect(w).toMatch(/密钥|key/)
   })
 
   test("a source that needs no key says what it gives without one", () => {
