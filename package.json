@@ -1,6 +1,6 @@
 {
   "name": "magpie-search-mix",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "description": "Asks two search APIs at once and merges them. No key needed; one out of quota is replaced.",
   "type": "module",
   "main": "index.js",
